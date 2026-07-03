@@ -2,42 +2,43 @@ import jax
 import jax.numpy as jnp
 from jaxtyping import Array, Float, Int
 from ..data import VOCAB_SIZE
-
+from .sampler import project_to_simplex
 
 EPS = 1e-6 # clip distance from simplex verticies/boundary
+DEFAULT_T_MAX = 100.0 # t_max for the conditional Dirichlet flow
+
+def concentration_schedule(t: Float[Array, "B"], t_max: float = DEFAULT_T_MAX) -> tuple[Float[Array, "B"], float]:
+    """ a(t) = 1 + t * (t_max - 1) ; da/dt = t_max - 1.0. """
+    da_dt = t_max - 1.0
+    return 1.0 + t * da_dt, da_dt
 
 def sample_dirichlet_path(
     key: Array,
     x1: Int[Array, "L"],
     t: Float[Array, "B"],
     *,
-    alpha_scale: float = 1.0,
+    t_max: float = DEFAULT_T_MAX,
     num_classes: int = VOCAB_SIZE,
 ) -> Float[Array, "B L K"]:
-    """Sample ``x_t ~ Dir(1 + t*alpha_scale*e_{x1})`` per position.
+    """Sample ``x_t ~ Dir(1 + (a(t)-1)*e_{x1})`` per position.
 
     Args:
         key: PRNG key.
         x1: clean nucleotide ids ``(B, L)`` in ``0..K-1``.
         t: time per example ``(B,)`` in ``[0, 1]``.
-        alpha_scale: growth rate of the concentration toward the true vertex.
-            Larger -> paths concentrate faster. Paper uses a schedule; a constant
-            is a fine starting point and keeps the loss well-behaved.
+        t_max: maximum time for scaling the concentration.
         num_classes: K (4 for DNA).
 
     Returns:
         ``x_t`` on the simplex, shape ``(B, L, K)``, rows summing to 1.
     """
     onehot = jax.nn.one_hot(x1, num_classes=num_classes) # (B, L, K)
-    # alpha = 1 + t * alpha_scale * e_{x1}; broadcast t over L and K.
-    t_blk = t[..., None, None] # (B, 1, 1)
-    alpha = 1.0 + t_blk * alpha_scale * onehot # (B, L, K)
-    # Dirichlet(alpha) sample. jax.random.dirichlet wants alpha on the last axis.
+    a, _ = concentration_schedule(t, t_max=t_max) # (B,)
+    alpha  = 1.0 + (a - 1.0)[..., None, None] * onehot # (B, L, K)
+
     xt = jax.random.dirichlet(key, alpha) # (B, L, K)
-    # Clip away from exact 0/1 for downstream log-space stability.
-    xt = jnp.clip(xt, EPS, 1.0 - EPS)
-    xt = xt / xt.sum(axis=-1, keepdims=True) # renormalize to sum to 1
-    return xt
+
+    return project_to_simplex(xt)
 
 def denoising_ce_loss(
     logits: Float[Array, "B L K"],
@@ -71,8 +72,7 @@ def vector_field_from_logits(
     xt: Float[Array, "B L K"],
     t: Float[Array, "B"],
     *,
-    alpha_scale: float = 1.0,
-    t_max: float = 100.0,
+    t_max: float = DEFAULT_T_MAX,
 ) -> Float[Array, "B L K"]:
     """Closed-form Dirichlet flow velocity ``v(x_t, t)`` from predicted clean logits.
 
@@ -86,9 +86,6 @@ def vector_field_from_logits(
         logits: predicted clean-class logits ``(B, L, K)``.
         xt: current simplex state ``(B, L, K)``.
         t: time ``(B,)`` in ``[0, 1]``.
-        alpha_scale: growth rate of the concentration toward the true vertex.
-            Larger -> paths concentrate faster. Paper uses a schedule; a constant
-            is a fine starting point and keeps the loss well-behaved.
         t_max: maximum time for scaling the velocity. The paper uses 100.
 
     Returns:
@@ -132,7 +129,7 @@ def _dirichlet_c_factor(
 
     The conditional vector field that transports the prior along this path is
 
-        u(x | e_i) = C(x_i, t) * (e_i - x)
+        u(x | e_i) = [C(x_i, t) / (1 - x_i)] * (e_i - x)
 
     pointing from the current point toward vertex ``i`` (automatically tangent, and
     vanishing at the vertex and the opposite face — the paper's design property).
@@ -155,8 +152,8 @@ def _dirichlet_c_factor(
     Returns the per-class C-factor ``(B, L, K)``; the caller multiplies by
     ``(e_i - x)`` and mixes over the predicted clean distribution.
     """
-    da_dt = t_max - 1.0
-    a = (1.0 + t[..., None, None] * da_dt) # Beta first shape parameter a(t) - (B, 1, 1)
+    a, da_dt = concentration_schedule(t, t_max=t_max) # (B,), scalar
+    a = a[..., None, None] # (B, 1, 1) for broadcasting over L and K
     b = float(num_classes - 1) # Beta second shape parameter
     xt_safe = jnp.clip(xt, EPS, 1.0 - EPS) # avoid log(0) in Beta_pdf
 

@@ -18,8 +18,8 @@ def test_path_concentrates_with_time():
     """At larger t the path should put more mass on the true class on average."""
     key = jax.random.key(1)
     x1 = jnp.zeros((2048, 1), dtype=jnp.int32)  # all class 0
-    lo = sample_dirichlet_path(key, x1, jnp.full((2048,), 0.1))
-    hi = sample_dirichlet_path(key, x1, jnp.full((2048,), 5.0), alpha_scale=4.0)
+    lo = sample_dirichlet_path(key, x1, jnp.zeros((2048,)), t_max=100.0)
+    hi = sample_dirichlet_path(key, x1, jnp.full((2048,), 0.8), t_max=100.0)
     assert hi[..., 0].mean() > lo[..., 0].mean()
 
 
