@@ -9,18 +9,20 @@ EPS = 1e-6
 # ``v_fn(xt, t, cond) -> (B, L, K)``
 VelocityFn = Callable[
     [Float[Array, "B L K"], Float[Array, "B"], Float[Array, "B C"]],
-    Float[Array, "B L K"]
+    Float[Array, "B L K"],
 ]
+
 
 def project_to_simplex(x: Float[Array, "B L K"]) -> Float[Array, "B L K"]:
     """Renormalize + clip so the state stays a valid simplex point."""
     x = jnp.clip(x, EPS, 1.0 - EPS)
     return x / x.sum(axis=-1, keepdims=True)
 
+
 def sample_prior(key: Array, batch_size: int, seq_len: int, num_classes: int = VOCAB_SIZE) -> Float[Array, "B L K"]:
     """Draw the t=0 prior: per-position uniform-Dirichlet ``Dir(1,...,1)``."""
     alpha = jnp.ones((batch_size, seq_len, num_classes))
-    return jax.random.dirichlet(key, alpha) # (B, L, K)
+    return jax.random.dirichlet(key, alpha)  # (B, L, K)
 
 
 def integrate(
@@ -62,8 +64,9 @@ def integrate(
 
     step = euler_step if method == "euler" else heun_step
     xs = jnp.arange(num_steps)
-    x_final, _ = jax.lax.scan(step, x0, xs)
+    x_final, _ = jax.lax.scan(step, x0, xs)  # scan (func, init, xs) -> (carry, final)
     return x_final
+
 
 def generate(
     v_fn: VelocityFn,
@@ -72,9 +75,9 @@ def generate(
     seq_len: int,
     *,
     num_steps: int = 100,
-    method = "euler",
+    method="euler",
 ) -> Float[Array, "B L K"]:
     """Full prior -> sample pipeline. Returns simplex states (argmax downstream)."""
     batch_size = cond.shape[0]
-    x0 = sample_prior(key, batch_size, seq_len) # (B, L, K)
+    x0 = sample_prior(key, batch_size, seq_len)  # (B, L, K)
     return integrate(v_fn, x0, cond, num_steps=num_steps, method=method)

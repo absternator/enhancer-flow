@@ -1,4 +1,3 @@
-
 from dataclasses import dataclass
 from typing import Iterator, Literal
 
@@ -7,6 +6,7 @@ import numpy as np
 from .encoding import VOCAB_SIZE, indices_to_seq, seq_to_indices
 
 ConditionKind = Literal["vector", "class"]
+
 
 @dataclass
 class ConditionSpec:
@@ -17,6 +17,7 @@ class ConditionSpec:
     ``num_classes`` is the number of categories and ``dim`` is the embedding-input
     width (1, a single id).
     """
+
     kind: ConditionKind
     dim: int
     num_classes: int = 0
@@ -24,6 +25,7 @@ class ConditionSpec:
     @property
     def is_vector(self) -> bool:
         return self.kind == "vector"
+
 
 @dataclass
 class EnhancerDataset:
@@ -36,6 +38,7 @@ class EnhancerDataset:
         seq_len: L (fixed across the dataset; shorter seqs are padded).
         name: split / dataset identifier for logging.
     """
+
     indices: np.ndarray
     conditions: np.ndarray
     cond_spec: ConditionSpec
@@ -45,10 +48,7 @@ class EnhancerDataset:
     def __post_init__(self) -> None:
         n_seq = self.indices.shape[0]
         if self.conditions.shape[0] != n_seq:
-            raise ValueError(
-                f"{self.name}: {n_seq} sequences but "
-                f"{self.conditions.shape[0]} conditions"
-            )
+            raise ValueError(f"{self.name}: {n_seq} sequences but {self.conditions.shape[0]} conditions")
 
     def __len__(self) -> int:
         return self.indices.shape[0]
@@ -60,13 +60,13 @@ class EnhancerDataset:
         Pad positions (id 255) become the uniform simplex point so they read as
         "unknown" rather than biasing toward any base.
         """
-        idx = self.indices[rows].astype(np.int64) # (B, L)
+        idx = self.indices[rows].astype(np.int64)  # (B, L)
         b, length = idx.shape
         out = np.zeros((b, length, VOCAB_SIZE), dtype=np.float32)
         valid = (idx >= 0) & (idx < VOCAB_SIZE)
         bb, ll = np.nonzero(valid)
         out[bb, ll, idx[valid]] = 1.0
-        #uniform with pads
+        # uniform with pads
         out[~valid] = 1.0 / VOCAB_SIZE
         return out
 
@@ -82,7 +82,7 @@ class EnhancerDataset:
         *,
         shuffle: bool = True,
         seed: int = 0,
-        drop_last: bool = True
+        drop_last: bool = True,
     ) -> Iterator[dict[str, np.ndarray]]:
         """
         Yield dict batches with simplex sequences + conditions.
@@ -99,14 +99,15 @@ class EnhancerDataset:
             rows = order[start : start + batch_size]
             yield {
                 "x1": self.onehot_batch(rows),
-                "cond": self.conditions[rows].astype(np.float32)
+                "cond": self.conditions[rows].astype(np.float32),
             }
+
 
 def make_synthetic(
     n: int = 256,
     seq_len: int = 249,
     cond_spec: ConditionSpec | None = None,
-    seed: int = 0
+    seed: int = 0,
 ) -> EnhancerDataset:
     """Tiny random dataset for smoke tests / CI (no download needed).
 
@@ -122,6 +123,7 @@ def make_synthetic(
     else:
         conditions = rng.integers(0, spec.num_classes, (n, 1)).astype(np.float32)
     return EnhancerDataset(indices, conditions, spec, seq_len, name="synthetic")
+
 
 def seqs_to_dataset(
     seqs: list[str],
@@ -139,5 +141,9 @@ def seqs_to_dataset(
         idx_arr[i, : len(ids)] = ids
     # store as int16 because pad value 255 fits, but keep headroom; cast in batch
     return EnhancerDataset(
-        idx_arr.astype(np.int16), conditions.astype(np.float32), cond_spec, seq_len, name
+        idx_arr.astype(np.int16),
+        conditions.astype(np.float32),
+        cond_spec,
+        seq_len,
+        name,
     )

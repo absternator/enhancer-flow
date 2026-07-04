@@ -3,9 +3,16 @@ import jax.numpy as jnp
 import numpy as np
 
 from enhancer_flow.data import (
-    ALPHABET, VOCAB_SIZE, onehot_to_seq, seq_to_indices, seq_to_onehot, make_synthetic, ConditionSpec
+    ALPHABET,
+    VOCAB_SIZE,
+    onehot_to_seq,
+    seq_to_indices,
+    seq_to_onehot,
+    make_synthetic,
+    ConditionSpec,
 )
 from enhancer_flow.data.dataset import seqs_to_dataset
+
 
 def test_encode_decode_roundtrip():
     seq = "ACGT" * 10 + "ACGTACG"
@@ -24,6 +31,7 @@ def test_indices_match_alphabet():
     idx = seq_to_indices("ACGT")
     assert list(idx) == [ALPHABET.index(c) for c in "ACGT"]
 
+
 def test_make_synthetic():
     dataset = make_synthetic(100, 10)
 
@@ -35,6 +43,7 @@ def test_make_synthetic():
     assert batch["cond"].shape == (5, dataset.cond_spec.dim)
     assert np.allclose(batch["x1"].sum(axis=-1), 1.0)  # one-hot or uniform
 
+
 def test_make_synthetic_with_cond_spec():
     cond_spec = ConditionSpec(kind="class", num_classes=81, dim=1)
     dataset = make_synthetic(100, 10, cond_spec=cond_spec)
@@ -43,8 +52,7 @@ def test_make_synthetic_with_cond_spec():
     batch = next(iterator)
 
     assert batch["cond"].shape == (5, 1)
-    assert np.all(batch["cond"] == batch["cond"].astype(int)) # class labels are integers
-
+    assert np.all(batch["cond"] == batch["cond"].astype(int))  # class labels are integers
 
 
 def test_seqs_to_dataset():

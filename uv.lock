@@ -347,6 +347,7 @@ dependencies = [
     { name = "orbax-checkpoint" },
     { name = "pandas" },
     { name = "pyyaml" },
+    { name = "ruff" },
     { name = "scipy" },
     { name = "tqdm" },
 ]
@@ -400,6 +401,7 @@ requires-dist = [
     { name = "pytest", marker = "extra == 'dev'", specifier = ">=8.0" },
     { name = "pytest-xdist", marker = "extra == 'dev'", specifier = ">=3.5" },
     { name = "pyyaml", specifier = ">=6.0" },
+    { name = "ruff", specifier = ">=0.15.17" },
     { name = "ruff", marker = "extra == 'dev'", specifier = ">=0.6" },
     { name = "scipy", specifier = ">=1.13" },
     { name = "tqdm", specifier = ">=4.66" },

@@ -1,0 +1,239 @@
+"""
+x_t (B,L,4) --embed--> conv stem --+pos--> [DiT block]xN --> head --> x_hat_1 logits
+                                              ^
+  t --Fourier--> MLP ->                       |
+  cond ----------embed--> cond vec --AdaLN-Zero(scale/shift/gate per block)
+"""
+
+import jax
+import jax.numpy as jnp
+from flax import nnx
+from jaxtyping import Array, Float
+from ..data.dataset import VOCAB_SIZE
+
+
+def fourier_time_embedding(t: Float[Array, "B"], dim: int) -> Float[Array, "B D"]:
+    """Sinusoidal time features (like diffusion timestep embeddings).
+
+    ``t`` in [0,1] -> ``(B, dim)``. ``dim`` should be even.
+    """
+    half = dim // 2
+    freqs = jnp.exp(-jnp.linspace(0.0, 8.0, half))  # geometric-ish band
+    args = t[:, None] * freqs[None, :] * 2.0 * jnp.pi
+    return jnp.concatenate([jnp.sin(args), jnp.cos(args)], axis=-1)
+
+
+class ConditionEmbedder(nnx.Module):
+    """Embed the condition (vector OR class id) + a learned null for CFG.
+
+    For vector conditions (DeepSTARR ``(dev,hk)``) we MLP the 2-vector. For class
+    conditions (fly-brain) swap in an ``nnx.Embed``; the interface is identical so
+    the rest of the model is unchanged.
+    """
+
+    def __init__(
+        self,
+        cond_dim: int,
+        d_model: int,
+        *,
+        is_vector: bool = True,
+        num_classes: int = 0,
+        rngs: nnx.Rngs,
+    ):
+        self.is_vector = is_vector
+        if is_vector:
+            self.in_proj = nnx.Linear(cond_dim, d_model, rngs=rngs)
+        else:
+            self.in_proj = nnx.Embed(num_classes, d_model, rngs=rngs)
+        self.out_proj = nnx.Linear(d_model, d_model, rngs=rngs)
+        # Learned null embedding used when the condition is dropped for CFG.
+        self.null = nnx.Param(rngs.params.normal((d_model,)) * 0.02, name="null_cond")
+
+    def __call__(self, cond: Float[Array, "B C"], drop_mask: Float[Array, "B"] | None = None) -> Float[Array, "B D"]:
+        if self.is_vector:
+            x = nnx.gelu(self.in_proj(cond))
+        else:
+            x = self.in_proj(cond[:, 0].astype(jnp.int32))  # class id
+        x = self.out_proj(x)
+
+        if drop_mask is not None:
+            # drop_mask: (B,) of 1 -> use null, 0 -> keep condition.
+            null = jnp.broadcast_to(self.null[...], x.shape)
+            x = jnp.where(drop_mask[:, None].astype(bool), null, x)
+        return x
+
+
+class ConvStem(nnx.Module):
+    """A few 1D convolutions to capture local TF-binding motifs."""
+
+    def __init__(self, d_model: int, *, n_layers: int = 3, kernel_size: int = 9, rngs: nnx.Rngs):
+        self.layers = nnx.List(
+            [nnx.Conv(d_model, d_model, kernel_size=(kernel_size,), rngs=rngs) for _ in range(n_layers)]
+        )
+        self.norms = nnx.List([nnx.LayerNorm(d_model, rngs=rngs) for _ in range(n_layers)])
+
+    def __call__(self, x: Float[Array, "B L D"]) -> Float[Array, "B L D"]:
+        for conv, norm in zip(self.layers, self.norms):
+            x = x + nnx.gelu(norm(conv(x)))  # residual conv block
+        return x
+
+
+def modulate(x: Float[Array, "B L D"], shift: Float[Array, "B D"], scale: Float[Array, "B D"]) -> Float[Array, "B L D"]:
+    """AdaLN modulation: ``x * (1 + scale) + shift`` with broadcast over L."""
+    return x * (1.0 + scale[:, None, :]) + shift[:, None, :]
+
+
+######### Attention with RoPE and QK-norm (like LLaMA/DiT) ############
+
+
+def rope_tables(
+    seq_len: int, head_dim: int, rope_base: float = 10000.0
+) -> tuple[Float[Array, "L Dh"], Float[Array, "L Dh"]]:
+    """Precompute ``(cos, sin)`` rotary tables of shape ``(seq_len, head_dim)``.
+
+    NeoX/HF convention: the first and second halves of ``head_dim`` form the
+    rotated pairs, so ``head_dim`` must be even.
+    """
+    half = head_dim // 2
+    inv_freq = 1.0 / (rope_base ** (jnp.arange(0, half, dtype=jnp.float32) / half))  # (half,)
+    pos = jnp.arange(seq_len, dtype=jnp.float32)
+    freqs = jnp.einsum("i, j -> ij", pos, inv_freq)  # (seq_len, half) same as jnp.outer(pos, inv_freq)
+    emb = jnp.concatenate([freqs, freqs], axis=-1)  # (seq_len, head_dim)
+    return jnp.cos(emb), jnp.sin(emb)
+
+
+def _rotate_half(x: Float[Array, "B L H Dh"]) -> Float[Array, "B L H Dh"]:
+    """Rotate the last dimension by 90 degrees, i.e. swap the first and second halves and negate the second half."""
+    half = x.shape[-1] // 2
+    x1, x2 = x[..., :half], x[..., half:]
+    return jnp.concatenate([-x2, x1], axis=-1)
+
+
+def apply_rope(
+    x: Float[Array, "B L H Dh"], cos: Float[Array, "L Dh"], sin: Float[Array, "L Dh"]
+) -> Float[Array, "B L H Dh"]:
+    """Rotate q/k by position. ``x``: (B,L,H,Dh); ``cos``/``sin``: (L,Dh)."""
+    cos = cos[None, :, None, :]  # (1,L,1,Dh)
+    sin = sin[None, :, None, :]  # (1,L,1,Dh)
+    return x * cos + _rotate_half(x) * sin
+
+
+class RoPESelfAttention(nnx.Module):
+    """Bidirectional multi-head self-attention with RoPE and QK-norm."""
+
+    def __init__(self, d_model: int, n_heads: int, *, rope_base: float = 10000.0, rngs: nnx.Rngs):
+        if d_model % n_heads != 0:
+            raise ValueError(f"d_model={d_model} must be divisible by n_heads={n_heads}")
+        self.n_heads = n_heads
+        self.head_dim = d_model // n_heads
+        if self.head_dim % 2 != 0:
+            raise ValueError(f"head_dim={self.head_dim} must be even for RoPE")
+        self.rope_base = rope_base
+        self.q_proj = nnx.Linear(d_model, d_model, rngs=rngs)
+        self.k_proj = nnx.Linear(d_model, d_model, rngs=rngs)
+        self.v_proj = nnx.Linear(d_model, d_model, rngs=rngs)
+        self.out_proj = nnx.Linear(d_model, d_model, rngs=rngs)
+
+        # QK-norm: RMSNorm over head_dim, applied per head before rotary.
+        self.q_norm = nnx.RMSNorm(self.head_dim, rngs=rngs)
+        self.k_norm = nnx.RMSNorm(self.head_dim, rngs=rngs)
+
+    def __call__(self, x: Float[Array, "B L D"]) -> Float[Array, "B L D"]:
+        B, L, _ = x.shape
+
+        q = self.q_proj(x).reshape(B, L, self.n_heads, self.head_dim)
+        k = self.k_proj(x).reshape(B, L, self.n_heads, self.head_dim)
+        v = self.v_proj(x).reshape(B, L, self.n_heads, self.head_dim)
+        q, k = self.q_norm(q), self.k_norm(k)  # QK-norm
+
+        cos, sin = rope_tables(L, self.head_dim, self.rope_base)
+        q, k = apply_rope(q, cos, sin), apply_rope(k, cos, sin)
+
+        scale = 1.0 / jnp.sqrt(jnp.float32(self.head_dim))
+        attn = jax.nn.softmax(jnp.einsum("bqhd, bkhd -> bhqk", q, k) * scale, axis=-1)  # (B, L, H, Dh) -> (B, H, L, L)
+        out = jnp.einsum("bhqk, bkhd -> bqhd", attn, v).reshape(B, L, self.n_heads * self.head_dim)
+        return self.out_proj(out)
+
+
+########################
+class DiTBlock(nnx.Module):
+    """DiT block with AdaLN-Zero conditioning."""
+
+    def __init__(self, d_model: int, n_heads: int, *, mlp_ratio: int = 4, rngs: nnx.Rngs):
+        self.norm1 = nnx.LayerNorm(d_model, use_scale=False, use_bias=False, rngs=rngs)
+        self.attn = RoPESelfAttention(d_model, n_heads, rngs=rngs)
+        self.norm2 = nnx.LayerNorm(d_model, use_scale=False, use_bias=False, rngs=rngs)
+        # SwiGLU MLP: gate * up -> down. Scale hidden by 2/3 (LLaMA convention) so
+        # the 3-matrix SwiGLU keeps roughly the param budget of a 2-matrix GELU MLP.
+        hidden = int(d_model * mlp_ratio * 2 / 3)
+        self.mlp_gate = nnx.Linear(d_model, hidden, rngs=rngs)
+        self.mlp_up = nnx.Linear(d_model, hidden, rngs=rngs)
+        self.mlp_down = nnx.Linear(hidden, d_model, rngs=rngs)
+        # AdaLN-Zero: produce 6 modulation vectors; init the final layer to zero
+        # so blocks start as identity (residual branches gated off).
+        self.ada = nnx.Linear(
+            d_model,
+            6 * d_model,
+            kernel_init=nnx.initializers.zeros,
+            bias_init=nnx.initializers.zeros,
+            rngs=rngs,
+        )
+
+    def __call__(self, x: Float[Array, "B L D"], cond: Float[Array, "B D"]) -> Float[Array, "B L D"]:
+        mods = self.ada(nnx.silu(cond))  # (B, 6*D)
+        shift_attn, scale_attn, gate_attn, shift_mlp, scale_mlp, gate_mlp = jnp.split(mods, 6, axis=-1)
+        h = modulate(self.norm1(x), shift_attn, scale_attn)
+        x = x + gate_attn[:, None, :] * self.attn(h)
+        h = modulate(self.norm2(x), shift_mlp, scale_mlp)
+        h = self.mlp_down(nnx.silu(self.mlp_gate(h)) * self.mlp_up(h)) # SwiGLU
+        x = x + gate_mlp[:, None, :] * h
+        return x
+
+
+class DenoiserDiT(nnx.Module):
+    """DiT denoiser for enhancer-flow."""
+
+    def __init__(
+        self,
+        *,
+        seq_len: int,
+        d_model: int = 256,
+        n_heads: int = 8,
+        n_layers: int = 8,
+        cond_dim: int = 2,
+        is_vector_cond: bool = True,
+        num_classes: int = 0,
+        conv_layers: int = 3,
+        rngs: nnx.Rngs,
+    ):
+        self.seq_len = seq_len
+        self.d_model = d_model
+        self.embed = nnx.Linear(VOCAB_SIZE, d_model, rngs=rngs)
+        self.conv_stem = ConvStem(d_model, n_layers=conv_layers, rngs=rngs)
+        self.time_mlp_in = nnx.Linear(d_model, d_model, rngs=rngs)
+        self.time_mlp_out = nnx.Linear(d_model, d_model, rngs=rngs)
+        self.cond_embed = ConditionEmbedder(cond_dim, d_model, is_vector=is_vector_cond, num_classes=num_classes, rngs=rngs)
+
+        self.blocks = nnx.List([DiTBlock(d_model, n_heads, rngs=rngs) for _ in range(n_layers)])
+        self.final_norm = nnx.LayerNorm(d_model, use_scale=False, use_bias=False, rngs=rngs)
+        # zero-init head so the model starts predicting uniform logits
+        self.head = nnx.Linear(
+            d_model,
+            VOCAB_SIZE,
+            kernel_init=nnx.initializers.zeros,
+            bias_init=nnx.initializers.zeros,
+            rngs=rngs
+        )
+
+    def __call__(self, xt: Float[Array, "B L K"], t: Float[Array, "B"], cond: Float[Array, "B C"], *, cond_drop: Float[Array, "B"] | None = None) -> Float[Array, "B L K"]:
+        h = self.embed(xt)  # (B,L,D)
+        h = self.conv_stem(h)  # (B,L,D)
+        # conditioning vector = time features (MLP) + condition embedding
+        t_feat = fourier_time_embedding(t, self.d_model)  # (B,D)
+        t_emb = self.time_mlp_out(nnx.silu(self.time_mlp_in(t_feat)))  # (B,D)
+        c_emb = self.cond_embed(cond, drop_mask=cond_drop)  # (B,D)
+        c = t_emb + c_emb  # (B,D)
+        for block in self.blocks:
+            h = block(h, c)
+        h = self.final_norm(h)
+        return self.head(h)  # (B,L,K) logits

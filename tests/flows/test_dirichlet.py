@@ -6,6 +6,7 @@ from enhancer_flow.flows.sampler import sample_prior, project_to_simplex
 
 B, L, K = 16, 32, 4
 
+
 def _integrate_with_posterior(logits, num_steps, t_max=100.0, seed=3):
     x = sample_prior(jax.random.key(seed), B, L)
     dt = 1.0 / num_steps
@@ -14,6 +15,7 @@ def _integrate_with_posterior(logits, num_steps, t_max=100.0, seed=3):
         x = project_to_simplex(x + dt * v)
     return x
 
+
 def test_conditional_flow_recovers_true_vertex():
     """The headline correctness check: prior -> true vertex with true posterior."""
     true_ids = jax.random.randint(jax.random.key(2), (B, L), 0, K)
@@ -21,6 +23,7 @@ def test_conditional_flow_recovers_true_vertex():
     x = _integrate_with_posterior(big_logits, num_steps=100)
     acc = float((x.argmax(-1) == true_ids).mean())
     assert acc > 0.95, f"Accuracy is too low: {acc}"
+
 
 def test_more_steps_not_worse():
     """Accuracy should be high across step counts (ODE consistency)."""
@@ -33,22 +36,23 @@ def test_more_steps_not_worse():
     assert all(acc > 0.95 for acc in accuaracies), f"Accuracies are too low: {accuaracies}"
 
 
-
 def test_cfactor_non_negative():
     """C-factor transports mass toward the vertex over time, so it is
     non-negative everywhere (it vanishes near faces — the design property —
     but is never meaningfully negative)."""
     xt = jax.random.dirichlet(jax.random.key(7), jnp.ones((B, L, K)))
-    t = jnp.full((B, ), 0.4)
+    t = jnp.full((B,), 0.4)
     c = _dirichlet_c_factor(xt, t, num_classes=K)
     assert float(c.min()) > -1e-4, f"C-factor has negative values: min={float(c.min())}"
     assert jnp.isfinite(c).all()
+
 
 def test_field_is_tangent():
     xt = jax.random.dirichlet(jax.random.key(0), jnp.ones((B, L, K)))
     logits = jax.random.normal(jax.random.key(1), (B, L, K))
     v = vector_field_from_logits(logits, xt, jnp.full((B,), 0.5))
     assert jnp.allclose(v.sum(-1), 0.0, atol=1e-5), f"Velocity is not tangent: {v.sum(-1)}"
+
 
 def test_uniform_posterior_gives_small_net_field():
     """A maximally-uncertain posterior (uniform logits) should not strongly
@@ -58,9 +62,11 @@ def test_uniform_posterior_gives_small_net_field():
     assert jnp.allclose(v.sum(-1), 0.0, atol=1e-5), f"Net field is not tangent: {v.sum(-1)}"
     assert jnp.isfinite(v).all()
 
+
 def _beta_mean(alpha, beta):
     """Mean of a Beta distribution."""
     return alpha / (alpha + beta)
+
 
 def test_marginal_mean_matches_beta_at_checkpoints():
     """Distribution-level correctness (the test the old field FAILED).
@@ -73,7 +79,7 @@ def test_marginal_mean_matches_beta_at_checkpoints():
     """
     t_max = 100.0
     batch = 500
-    target = jnp.zeros((batch, 1), dtype=jnp.int32) # target vertex is 0
+    target = jnp.zeros((batch, 1), dtype=jnp.int32)  # target vertex is 0
     big_logits = jax.nn.one_hot(target, K) * 30.0
     x = sample_prior(jax.random.key(9), batch, 1)
     num_steps = 100
@@ -91,7 +97,6 @@ def test_marginal_mean_matches_beta_at_checkpoints():
         x = project_to_simplex(x + dt * v)
 
     assert max_error < 0.05, f"marginal mean deviates from Beta by {max_error:.3f}"
-
 
 
 def test_mixed_posterior_collapses_to_argmax():

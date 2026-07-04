@@ -4,12 +4,14 @@ import numpy as np
 ALPHABET = "ACGT"
 
 VOCAB_SIZE = len(ALPHABET)
-_CHAR_TO_IDX = {c: i for i,c in enumerate(ALPHABET)}
+_CHAR_TO_IDX = {c: i for i, c in enumerate(ALPHABET)}
 _UNIFORM = np.full(VOCAB_SIZE, 1.0 / VOCAB_SIZE, dtype=np.float32)
+
 
 def seq_to_indices(seq: str) -> np.ndarray:
     """``str`` of length L -> int array ``(L,)`` in 0..3, with -1 for unknowns."""
-    return np.array([ _CHAR_TO_IDX.get(c.upper(), -1) for c in seq], dtype=np.int32)
+    return np.array([_CHAR_TO_IDX.get(c.upper(), -1) for c in seq], dtype=np.int32)
+
 
 def seq_to_onehot(seq: str) -> np.ndarray:
     """``str`` of length L -> simplex array ``(L, 4)`` float32.
@@ -24,6 +26,7 @@ def seq_to_onehot(seq: str) -> np.ndarray:
     out[known, idx[known]] = 1.0
     return out
 
+
 def onehot_to_seq(onehot: np.ndarray) -> str:
     """Simplex/logit array ``(L, 4)`` -> ``str`` via per-position argmax.
 
@@ -35,15 +38,16 @@ def onehot_to_seq(onehot: np.ndarray) -> str:
     idx = np.argmax(onehot, axis=-1)
     return "".join(ALPHABET[i] for i in idx)
 
+
 def indices_to_seq(idx: np.ndarray) -> str:
     """Int array ``(L,)`` in 0..3 -> ``str``.
     Note: does not handle unknown bases (N) gracefully, it always picks one of A/C/G/T.
     """
     return "".join(ALPHABET[int(i)] for i in idx)
 
+
 def gc_content(seq: str) -> float:
-    """Fraction of G/C bases — a cheap composition sanity check used in eval.
-    """
+    """Fraction of G/C bases — a cheap composition sanity check used in eval."""
     if not seq:
         return 0.0
     gc_count = sum(1 for c in seq if c.upper() in "GC")

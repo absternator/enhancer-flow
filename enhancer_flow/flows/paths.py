@@ -4,13 +4,15 @@ from jaxtyping import Array, Float, Int
 from ..data import VOCAB_SIZE
 from .sampler import project_to_simplex
 
-EPS = 1e-6 # clip distance from simplex verticies/boundary
-DEFAULT_T_MAX = 100.0 # t_max for the conditional Dirichlet flow
+EPS = 1e-6  # clip distance from simplex verticies/boundary
+DEFAULT_T_MAX = 100.0  # t_max for the conditional Dirichlet flow
+
 
 def concentration_schedule(t: Float[Array, "B"], t_max: float = DEFAULT_T_MAX) -> tuple[Float[Array, "B"], float]:
-    """ a(t) = 1 + t * (t_max - 1) ; da/dt = t_max - 1.0. """
+    """a(t) = 1 + t * (t_max - 1) ; da/dt = t_max - 1.0."""
     da_dt = t_max - 1.0
     return 1.0 + t * da_dt, da_dt
+
 
 def sample_dirichlet_path(
     key: Array,
@@ -32,13 +34,14 @@ def sample_dirichlet_path(
     Returns:
         ``x_t`` on the simplex, shape ``(B, L, K)``, rows summing to 1.
     """
-    onehot = jax.nn.one_hot(x1, num_classes=num_classes) # (B, L, K)
-    a, _ = concentration_schedule(t, t_max=t_max) # (B,)
-    alpha  = 1.0 + (a - 1.0)[..., None, None] * onehot # (B, L, K)
+    onehot = jax.nn.one_hot(x1, num_classes=num_classes)  # (B, L, K)
+    a, _ = concentration_schedule(t, t_max=t_max)  # (B,)
+    alpha = 1.0 + (a - 1.0)[..., None, None] * onehot  # (B, L, K)
 
-    xt = jax.random.dirichlet(key, alpha) # (B, L, K)
+    xt = jax.random.dirichlet(key, alpha)  # (B, L, K)
 
     return project_to_simplex(xt)
+
 
 def denoising_ce_loss(
     logits: Float[Array, "B L K"],
@@ -60,12 +63,13 @@ def denoising_ce_loss(
     log_probs = jax.nn.log_softmax(logits, axis=-1)
     onehot = jax.nn.one_hot(x1, num_classes=logits.shape[-1], dtype=logits.dtype)
 
-    cross_entropy = -(onehot * log_probs).sum(axis=-1) # (B, L)
+    cross_entropy = -(onehot * log_probs).sum(axis=-1)  # (B, L)
     if mask is not None:
         cross_entropy = cross_entropy * mask
         denom = jnp.maximum(mask.sum(), 1.0)
         return cross_entropy.sum() / denom
     return cross_entropy.mean()
+
 
 def vector_field_from_logits(
     logits: Float[Array, "B L K"],
@@ -91,20 +95,19 @@ def vector_field_from_logits(
     Returns:
         velocity ``v(x_t, t)`` of shape ``(B, L, K)``.
     """
-    probs = jax.nn.softmax(logits, axis=-1) # x_hat_1, (B,L,K)
-    c_factor = _dirichlet_c_factor(xt, t, t_max=t_max, num_classes=logits.shape[-1]) # scalar coord velocity (B, L, K)
-    scaled_c = c_factor / jnp.clip(1.0 - xt, EPS, None) # [C_i/(1-x_i)] -  (B, L, K)
+    probs = jax.nn.softmax(logits, axis=-1)  # x_hat_1, (B,L,K)
+    c_factor = _dirichlet_c_factor(xt, t, t_max=t_max, num_classes=logits.shape[-1])  # scalar coord velocity (B, L, K)
+    scaled_c = c_factor / jnp.clip(1.0 - xt, EPS, None)  # [C_i/(1-x_i)] -  (B, L, K)
     # weighted mixture of the per-vertex conditional flows
-    weighted = probs * scaled_c # (B, L, K)
+    weighted = probs * scaled_c  # (B, L, K)
     # Mixture sum_i probs_i * scale_i * (e_i - x), assembled without the
     # (B,L,K,K) tensor:
     #   diagonal part:  sum_i probs_i scale_i e_i  = probs * scale
     #   shared -x part: -(sum_i probs_i scale_i) x = -(probs*scale).sum(-1) * x
-    v = weighted - weighted.sum(axis=-1, keepdims=True) * xt # (B, L, K)
+    v = weighted - weighted.sum(axis=-1, keepdims=True) * xt  # (B, L, K)
     # re-center to kill any residual numerical drift off the tangent space
     v = v - v.mean(axis=-1, keepdims=True)
     return v
-
 
 
 def _dirichlet_c_factor(
@@ -152,16 +155,16 @@ def _dirichlet_c_factor(
     Returns the per-class C-factor ``(B, L, K)``; the caller multiplies by
     ``(e_i - x)`` and mixes over the predicted clean distribution.
     """
-    a, da_dt = concentration_schedule(t, t_max=t_max) # (B,), scalar
-    a = a[..., None, None] # (B, 1, 1) for broadcasting over L and K
-    b = float(num_classes - 1) # Beta second shape parameter
-    xt_safe = jnp.clip(xt, EPS, 1.0 - EPS) # avoid log(0) in Beta_pdf
+    a, da_dt = concentration_schedule(t, t_max=t_max)  # (B,), scalar
+    a = a[..., None, None]  # (B, 1, 1) for broadcasting over L and K
+    b = float(num_classes - 1)  # Beta second shape parameter
+    xt_safe = jnp.clip(xt, EPS, 1.0 - EPS)  # avoid log(0) in Beta_pdf
 
     # d/da of the regularized incomplete beta I_x(a, b) via central finite
     # difference (betainc is not autodiff-able through its shape parameters).
     h = 1e-3
     a_hi = a + h
-    a_lo = jnp.clip(a - h, 1.0 + EPS, None) # avoid a < 1
+    a_lo = jnp.clip(a - h, 1.0 + EPS, None)  # avoid a < 1
     I_hi = jax.scipy.special.betainc(a_hi, b, xt_safe)
     I_lo = jax.scipy.special.betainc(a_lo, b, xt_safe)
     dI_da = (I_hi - I_lo) / (a_hi - a_lo)
