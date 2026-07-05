@@ -11,17 +11,30 @@ from flax import nnx
 from jaxtyping import Array, Float
 from ..data.dataset import VOCAB_SIZE
 from typing import Literal
+from ..flows.paths import DEFAULT_T_MAX, concentration_schedule
 
 
-def fourier_time_embedding(t: Float[Array, "B"], dim: int) -> Float[Array, "B D"]:
+def dirichlet_time_embedding(
+    t: Float[Array, "B"],
+    dim: int,
+    *,
+    max_period: float = 10_000.0,
+    time_scale: float = 100.0,
+    t_max: float = DEFAULT_T_MAX,
+) -> Float[Array, "B D"]:
     """Sinusoidal time features (like diffusion timestep embeddings).
 
     ``t`` in [0,1] -> ``(B, dim)``. ``dim`` should be even.
     """
+    # Normalized log-concentration, still in [0, 1]. tau(t) = log(a(t)) / log(t_max)
+    a_t, _ = concentration_schedule(t, t_max=t_max)
+    tau = jnp.log(a_t) / jnp.log(jnp.float32(time_scale))
+
+    # sinosoidal embedding of tau, with geometric frequencies from 1 to 1/max_period.
     half = dim // 2
-    freqs = jnp.exp(-jnp.linspace(0.0, 8.0, half))  # geometric-ish band
-    args = t[:, None] * freqs[None, :] * 2.0 * jnp.pi
-    return jnp.concatenate([jnp.sin(args), jnp.cos(args)], axis=-1)
+    freqs = jnp.exp(-jnp.log(max_period) * jnp.arange(half, dtype=jnp.float32) / half)  # (half,)
+    angles = tau.astype(jnp.float32)[:, None] * time_scale * freqs[None, :]
+    return jnp.concatenate([jnp.sin(angles), jnp.cos(angles)], axis=-1)
 
 
 class ConditionEmbedder(nnx.Module):
@@ -193,7 +206,7 @@ class DiTBlock(nnx.Module):
         n_heads: int,
         *,
         mlp_ratio: int = 4,
-        compute_dtype=jnp.bfloat16,
+        compute_dtype=jnp.float32,
         attn_impl: AttentionImpl = None,
         rngs: nnx.Rngs,
     ):
@@ -227,6 +240,27 @@ class DiTBlock(nnx.Module):
         return x
 
 
+class FinalLayer(nnx.Module):
+    """Final layer with AdaLN-Zero and zero-init head."""
+    def __init__(self, d_model: int, out_dim: int, *, rngs: nnx.Rngs):
+        self.norm = nnx.LayerNorm(d_model, use_scale=False, use_bias=False, rngs=rngs)
+        self.ada = nnx.Linear(
+            d_model,
+            2 * d_model,
+            kernel_init=nnx.initializers.zeros,
+            bias_init=nnx.initializers.zeros,
+            rngs=rngs,
+        )
+        self.proj = nnx.Linear(
+            d_model, out_dim, kernel_init=nnx.initializers.zeros, bias_init=nnx.initializers.zeros, rngs=rngs
+        )
+
+    def __call__(self, x: Float[Array, "B L D"], cond: Float[Array, "B D"]) -> Float[Array, "B L K"]:
+        shift, scale = jnp.split(self.ada(nnx.silu(cond)), 2, axis=-1)
+        x = modulate(self.norm(x), shift, scale)
+        return self.proj(x)
+
+
 class DenoiserDiT(nnx.Module):
     """DiT denoiser for enhancer-flow."""
 
@@ -241,7 +275,7 @@ class DenoiserDiT(nnx.Module):
         is_vector_cond: bool = True,
         num_classes: int = 0,
         conv_layers: int = 3,
-        compute_dtype=jnp.bfloat16,
+        compute_dtype=jnp.float32,
         attn_impl: AttentionImpl = None,
         rngs: nnx.Rngs,
     ):
@@ -261,11 +295,7 @@ class DenoiserDiT(nnx.Module):
                 for _ in range(n_layers)
             ]
         )
-        self.final_norm = nnx.LayerNorm(d_model, use_scale=False, use_bias=False, rngs=rngs)
-        # zero-init head so the model starts predicting uniform logits
-        self.head = nnx.Linear(
-            d_model, VOCAB_SIZE, kernel_init=nnx.initializers.zeros, bias_init=nnx.initializers.zeros, rngs=rngs
-        )
+        self.final_layer = FinalLayer(d_model, VOCAB_SIZE, rngs=rngs)
 
     def __call__(
         self,
@@ -278,11 +308,10 @@ class DenoiserDiT(nnx.Module):
         h = self.embed(xt)  # (B,L,D)
         h = self.conv_stem(h)  # (B,L,D)
         # conditioning vector = time features (MLP) + condition embedding
-        t_feat = fourier_time_embedding(t, self.d_model)  # (B,D)
+        t_feat = dirichlet_time_embedding(t, self.d_model)  # (B,D)
         t_emb = self.time_mlp_out(nnx.silu(self.time_mlp_in(t_feat)))  # (B,D)
         c_emb = self.cond_embed(cond, drop_mask=cond_drop)  # (B,D)
         c = t_emb + c_emb  # (B,D)
         for block in self.blocks:
             h = block(h, c)
-        h = self.final_norm(h)
-        return self.head(h)  # (B,L,K) logits
+        return self.final_layer(h, c)  # (B,L,K) logits
