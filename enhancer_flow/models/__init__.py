@@ -1,1 +1,1 @@
-from .denoiser import DenoiserDiT
+from .denoiser import DenoiserDiT, build_model

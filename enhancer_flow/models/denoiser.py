@@ -5,11 +5,12 @@ x_t (B,L,4) --embed--> conv stem --+pos--> [DiT block]xN --> head --> x_hat_1 lo
   cond ----------embed--> cond vec --AdaLN-Zero(scale/shift/gate per block)
 """
 
+from enhancer_flow.config import Config
 import jax
 import jax.numpy as jnp
 from flax import nnx
 from jaxtyping import Array, Float
-from ..data.dataset import VOCAB_SIZE
+from ..data.dataset import VOCAB_SIZE, ConditionSpec
 from typing import Literal
 from ..flows.paths import DEFAULT_T_MAX, concentration_schedule
 
@@ -315,3 +316,17 @@ class DenoiserDiT(nnx.Module):
         for block in self.blocks:
             h = block(h, c)
         return self.final_layer(h, c)  # (B,L,K) logits
+
+
+def build_model(cfg: Config, cond_spec: ConditionSpec, rngs: nnx.Rngs) -> DenoiserDiT:
+    return DenoiserDiT(
+        seq_len=cfg.seq_len,
+        d_model=cfg.d_model,
+        n_blocks=cfg.n_blocks,
+        n_heads=cfg.n_heads,
+        conv_layers=cfg.conv_layers,
+        cond_dim=cond_spec.dim,
+        is_vector_cond=cond_spec.is_vector,
+        num_classes=cond_spec.num_classes,
+        rngs=rngs,
+    )

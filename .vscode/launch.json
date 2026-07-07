@@ -9,7 +9,7 @@
             "type": "debugpy",
             "request": "launch",
             "python": "/mnt/gpu-storage/homes/athapar/code/enhancer-flow/.venv/bin/python",
-            "module": "enhancer_flow.viz",
+            "module": "enhancer_flow.train",
             // "args": [
             //     "num_epochs=10",
             // ],
