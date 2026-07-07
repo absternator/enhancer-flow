@@ -6,6 +6,7 @@
 #   python -m enhancer_flow.train_baseline experiment=phase3_baseline mode=ar
 defaults:
   - base_config          # the structured Config schema
+  - optional experiment: null
   - _self_
 
 hydra:

@@ -113,7 +113,7 @@ def run_training(
     val_key: jax.Array,
 ) -> TrainingResult:
     train_step = make_train_step(cfg)
-    eval_step = make_eval_step()
+    eval_step = make_eval_step(cfg)
 
     start_time = time.time()
     losses: list[float] = []
@@ -234,7 +234,7 @@ def main(cfg: Config) -> None:
 
     print(f"[done] final train loss {result.final_train_loss:.4f} in {result.wall_seconds:.1f}s")
 
-    eval_step = make_eval_step()
+    eval_step = make_eval_step(cfg)
     test_loss = evaluate_dataset(model, eval_step, datasets.test, cfg.batch_size, test_key)
     print(f"[done] test loss {test_loss:.4f}")
     tracker.summary(

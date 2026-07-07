@@ -48,9 +48,13 @@ class Config:
     fm_cfg_weight: float = 0.0          # >0: distill a GUIDED teacher (controllability); 0=plain
 
     # --- logging / ckpt ---
+    # ckpt_every: int = 5000
     log_every: int = 100
-    ckpt_every: int = 5000
     eval_every: int = 2500
+    # TODO: add early stopping
+    early_stop_min_delta: float = 0.0
+    early_stop_patience: int = 10
+    restore_best: bool = True
     ckpt_dir: str = f"{out_dir}/{run_name}/checkpoints"  # where to save checkpoints (default: runs/<run_name>/checkpoints)
 
     # --- experiment tracking (wandb) ---

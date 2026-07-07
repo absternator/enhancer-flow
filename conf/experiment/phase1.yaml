@@ -1,0 +1,6 @@
+# @package _global_
+# Phase 1 — Unconditional Dirichlet flow matching on DeepSTARR.
+run_name: phase1_uncond
+dataset: deepstarr
+seq_len: 249
+conditional: false
