@@ -1,0 +1,18 @@
+# Hydra composition root for all training entry points.
+# Examples:
+#   python -m enhancer_flow.train experiment=phase1
+#   python -m enhancer_flow.train experiment=phase2 d_model=512 use_wandb=true
+#   python -m enhancer_flow.train experiment=smoke           # tiny CPU run
+#   python -m enhancer_flow.train_baseline experiment=phase3_baseline mode=ar
+defaults:
+  - base_config          # the structured Config schema
+  - _self_
+
+hydra:
+  # Keep the working directory put and don't litter the workspace with Hydra's
+  # timestamped output dirs — training writes its own run dirs under out_dir.
+  output_subdir: null
+  run:
+    dir: .
+  job:
+    chdir: false

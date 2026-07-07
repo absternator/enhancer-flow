@@ -44,7 +44,7 @@ def test_dit_block_output_shape():
 
 
 def test_denoiser_dit_output_shape():
-    model = DenoiserDiT(seq_len=6, d_model=16, n_heads=4, n_layers=2, cond_dim=2, rngs=nnx.Rngs(0))
+    model = DenoiserDiT(seq_len=6, d_model=16, n_heads=4, n_blocks=2, cond_dim=2, rngs=nnx.Rngs(0))
     xt = jnp.zeros((2, 6, VOCAB_SIZE))
     t = jnp.full((2,), 0.5)
     cond = jnp.ones((2, 2))
@@ -54,7 +54,7 @@ def test_denoiser_dit_output_shape():
 
 def test_denoiser_dit_zero_init_head_gives_uniform_logits():
     """Head is zero-init, so a freshly constructed model should output all-zero logits."""
-    model = DenoiserDiT(seq_len=6, d_model=16, n_heads=4, n_layers=2, cond_dim=2, rngs=nnx.Rngs(0))
+    model = DenoiserDiT(seq_len=6, d_model=16, n_heads=4, n_blocks=2, cond_dim=2, rngs=nnx.Rngs(0))
     xt = jnp.zeros((2, 6, VOCAB_SIZE))
     t = jnp.full((2,), 0.5)
     cond = jnp.ones((2, 2))

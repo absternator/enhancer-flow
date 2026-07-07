@@ -1,0 +1,17 @@
+# @package _global_
+# Tiny synthetic CPU run for verifying wiring (works for every entry point).
+#   python -m enhancer_flow.train experiment=smoke
+run_name: smoke
+dataset: synthetic
+smoke: true
+seq_len: 64
+d_model: 64
+n_blocks: 2
+n_heads: 4
+batch_size: 16
+total_steps: 20
+warmup_steps: 5
+accel_steps: 20
+teacher_nfe: 4
+log_every: 5
+use_wandb: false

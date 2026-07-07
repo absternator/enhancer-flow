@@ -270,7 +270,7 @@ class DenoiserDiT(nnx.Module):
         seq_len: int,
         d_model: int = 256,
         n_heads: int = 8,
-        n_layers: int = 8,
+        n_blocks: int = 8,
         cond_dim: int = 2,
         is_vector_cond: bool = True,
         num_classes: int = 0,
@@ -292,7 +292,7 @@ class DenoiserDiT(nnx.Module):
         self.blocks = nnx.List(
             [
                 DiTBlock(d_model, n_heads, compute_dtype=compute_dtype, attn_impl=attn_impl, rngs=rngs)
-                for _ in range(n_layers)
+                for _ in range(n_blocks)
             ]
         )
         self.final_layer = FinalLayer(d_model, VOCAB_SIZE, rngs=rngs)
