@@ -11,7 +11,7 @@ from .dataset import ConditionSpec, EnhancerDataset, seqs_to_dataset
 
 BASE_URL = "https://data.starklab.org/almeida/DeepSTARR/Data"
 SEQ_LEN = 249
-SPLITS = ("Train", "Val", "Test") # lens (402296,40570,41186)
+SPLITS = ("Train", "Val", "Test") # lens (402296, 40570, 41186)
 
 # Column names in Sequences_activity_*.txt. The published files use these; if a
 # future mirror renames them, override via the loader's ``activity_cols`` arg.

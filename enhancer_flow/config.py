@@ -8,7 +8,7 @@ import yaml
 @dataclass
 class Config:
     # --- run / io ---
-    run_name: str = "phase1_uncond"
+    run_name: str = "default"
     out_dir: str = "./runs"
     data_dir: str = "./data_cache"
     seed: int = 69
@@ -28,8 +28,8 @@ class Config:
     # --- optim ---
     batch_size: int = 128
     lr: float = 3e-4
-    total_steps: int = 50_000
-    weight_decay: float = 0.01
+    total_steps: int = 10_000
+    weight_decay: float = 1e-4
     grad_clip: float = 1.0
     ema_decay: float = 0.999
 
@@ -50,7 +50,7 @@ class Config:
     # --- logging / ckpt ---
     # ckpt_every: int = 5000
     log_every: int = 100
-    eval_every: int = 2500
+    eval_every: int = 1000
     # TODO: add early stopping
     early_stop_min_delta: float = 0.0
     early_stop_patience: int = 10

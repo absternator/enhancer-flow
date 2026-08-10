@@ -4,3 +4,4 @@ run_name: phase1_uncond
 dataset: deepstarr
 seq_len: 249
 conditional: false
+batch_size: 256

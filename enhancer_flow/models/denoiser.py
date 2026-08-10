@@ -329,4 +329,5 @@ def build_model(cfg: Config, cond_spec: ConditionSpec, rngs: nnx.Rngs) -> Denois
         is_vector_cond=cond_spec.is_vector,
         num_classes=cond_spec.num_classes,
         rngs=rngs,
+        attn_impl=None # can change to cudann flash attention if available, but xla is more portable and works on CPU
     )

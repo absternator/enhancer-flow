@@ -222,3 +222,4 @@ test.ipynb
 data_cache/
 wandb/
 runs/
+slurm_logs/

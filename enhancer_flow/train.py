@@ -174,7 +174,7 @@ def log_validation(
     tracker.log({"val/loss": val_loss}, step=step)
 
 
-def maybe_assert_smoke_run(cfg: Config, final_train_loss: float) -> bool:
+def validate_smoke_run(cfg: Config, final_train_loss: float) -> bool:
     if cfg.run_name != "smoke":
         return False
 
@@ -191,7 +191,7 @@ def save_checkpoint(cfg: Config, model: nnx.Module, ema_state: nnx.State) -> Non
     preservation_policy = ocp.training.preservation_policies.LatestN(n=CHECKPOINTS_TO_KEEP)
 
     with ocp.training.Checkpointer(ckpt_dir, preservation_policy=preservation_policy) as checkpointer: # type: ignore[arg-type]
-        checkpointer.save_checkpointables_async(
+        checkpointer.save_checkpointables(
             cfg.total_steps,
             {
                 "state": nnx.state(model, nnx.Param),
@@ -245,7 +245,7 @@ def main(cfg: Config) -> None:
         }
     )
 
-    if not maybe_assert_smoke_run(cfg, result.final_train_loss):
+    if not validate_smoke_run(cfg, result.final_train_loss):
         save_checkpoint(cfg, model, result.ema_state)
 
     tracker.finish()
