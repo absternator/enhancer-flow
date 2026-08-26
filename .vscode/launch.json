@@ -29,7 +29,7 @@
             "python": "/mnt/gpu-storage/homes/athapar/code/enhancer-flow/.venv/bin/python",
             "module": "pytest",
             "args": [
-                "tests/models/test_denoiser.py",
+                "tests/test_phase2_3.py",
                 // "-k",
                 // "test_prevalence_from_pretrained_from_hub"
             ],

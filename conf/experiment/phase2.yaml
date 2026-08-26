@@ -1,0 +1,7 @@
+# @package _global_
+# Phase 2 — Conditional generation + classifier-free guidance.
+run_name: phase2_cond_cfg
+dataset: deepstarr
+seq_len: 249
+conditional: true
+batch_size: 256

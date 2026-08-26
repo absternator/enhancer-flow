@@ -88,5 +88,6 @@ def make_eval_step(cfg: Config) -> Callable:
 
     return eval_step
 
+@nnx.jit
 def update_ema(ema_state, current_state, decay: float) :
     return jax.tree.map(lambda e, p: decay * e + (1.0 - decay) * p, ema_state, current_state)

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
+import logging
 import time
 
 import hydra
@@ -20,6 +21,11 @@ from .training import build_optimizer, make_eval_step, make_train_step, update_e
 
 
 CHECKPOINTS_TO_KEEP = 1
+
+log = logging.getLogger(__name__)
+# Orbax checkpointing logs verbosely via the absl logger; silence INFO-level noise.
+logging.getLogger("absl").setLevel(logging.WARNING)
+
 
 
 @dataclass(frozen=True)
@@ -69,7 +75,7 @@ def batch_to_arrays(batch: dict[str, np.ndarray]) -> tuple[np.ndarray, np.ndarra
 
 def count_parameters(model: nnx.Module) -> int:
     params = nnx.state(model, nnx.Param)
-    return int(sum(np.prod(param.shape) for param in jax.tree_util.tree_leaves(params)))
+    return sum(np.prod(x.shape) for x in jax.tree_util.tree_leaves(params))
 
 
 def evaluate_dataset(
@@ -120,9 +126,7 @@ def run_training(
     step = 0
 
     while step < cfg.total_steps:
-        batch_seed = cfg.seed + step
-
-        for batch in train_ds.iter_batchs(cfg.batch_size, shuffle=True, seed=batch_seed):
+        for batch in train_ds.iter_batchs(cfg.batch_size, shuffle=True, seed=cfg.seed + step):
             train_key, step_key = jax.random.split(train_key)
             x1, cond = batch_to_arrays(batch)
 

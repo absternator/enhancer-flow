@@ -1,15 +1,22 @@
 
-from dataclasses import asdict, dataclass, field
-from pathlib import Path
+from dataclasses import  dataclass, field
+from datetime import datetime
 
-import yaml
+from omegaconf import OmegaConf
+
+# Frozen at import so every ${run_time:} in a config resolves to the same value
+# for the whole process (Hydra's built-in ${now:} is only registered inside
+# hydra.main, which would break plain OmegaConf loads and tests).
+_RUN_TIMESTAMP = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
+OmegaConf.register_new_resolver("run_time", lambda: _RUN_TIMESTAMP, replace=True)
 
 
 @dataclass
 class Config:
     # --- run / io ---
     run_name: str = "default"
-    out_dir: str = "./runs"
+    cur_time: str = "${run_time:}"
+    out_dir: str = "runs/${cur_time}"
     data_dir: str = "./data_cache"
     seed: int = 69
 
@@ -35,6 +42,8 @@ class Config:
 
     # --- cfg (Phase 2) ---
     cond_drop_prob: float = 0.15        # null-token dropout rate for CFG
+    guidance_space: str = "velocity"          # "velocity" | "logits"
+
 
     # --- Phase 3/4: baselines + acceleration ---
     # `mode` is the per-script selector: train_baseline -> ar|diffusion|dfm;
@@ -55,7 +64,7 @@ class Config:
     early_stop_min_delta: float = 0.0
     early_stop_patience: int = 10
     restore_best: bool = True
-    ckpt_dir: str = f"{out_dir}/{run_name}/checkpoints"  # where to save checkpoints (default: runs/<run_name>/checkpoints)
+    ckpt_dir: str = "${out_dir}/${run_name}/checkpoints"
 
     # --- experiment tracking (wandb) ---
     use_wandb: bool = False
