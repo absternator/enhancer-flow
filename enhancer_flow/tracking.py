@@ -54,10 +54,12 @@ class WandbTracker:
         self._wandb.finish()
 
 
-def init_tracking(cfg: Config, *, job_type: str | None = None) -> WandbTracker | NullTracker:
-    if cfg.use_wandb:
-        try:
-            return WandbTracker(cfg, job_type=job_type)
-        except ImportError:
-            print("wandb not installed; using NullTracker instead")
+def init_tracking(cfg: Config, *, job_type: str | None = None, smoke: bool = False) -> WandbTracker | NullTracker:
+    if smoke or not cfg.use_wandb:
+        return NullTracker()
+
+    try:
+        return WandbTracker(cfg, job_type=job_type)
+    except ImportError:
+        print("wandb not installed; using NullTracker instead")
     return NullTracker()
