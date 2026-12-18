@@ -35,7 +35,7 @@ def test_indices_match_alphabet():
 def test_make_synthetic():
     dataset = make_synthetic(100, 10)
 
-    iterator = dataset.iter_batchs(batch_size=5, shuffle=False, drop_last=False)
+    iterator = dataset.iter_batches(batch_size=5, shuffle=False, drop_last=False)
     batch = next(iterator)
 
     assert len(dataset) == 100
@@ -48,7 +48,7 @@ def test_make_synthetic_with_cond_spec():
     cond_spec = ConditionSpec(kind="class", num_classes=81, dim=1)
     dataset = make_synthetic(100, 10, cond_spec=cond_spec)
 
-    iterator = dataset.iter_batchs(batch_size=5, shuffle=False, drop_last=False)
+    iterator = dataset.iter_batches(batch_size=5, shuffle=False, drop_last=False)
     batch = next(iterator)
 
     assert batch["cond"].shape == (5, 1)

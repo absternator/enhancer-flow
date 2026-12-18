@@ -76,7 +76,7 @@ class EnhancerDataset:
         return indices_to_seq(idx)
 
     # ----------------- iteration ------------------
-    def iter_batchs(
+    def iter_batches(
         self,
         batch_size: int,
         *,

@@ -88,7 +88,7 @@ def evaluate_dataset(
 ) -> float:
     losses: list[float] = []
 
-    for batch_id, batch in enumerate(dataset.iter_batchs(batch_size, shuffle=False, drop_last=True)):
+    for batch_id, batch in enumerate(dataset.iter_batches(batch_size, shuffle=False, drop_last=True)):
         if max_batches is not None and batch_id >= max_batches:
             break
 
@@ -126,7 +126,7 @@ def run_training(
     step = 0
 
     while step < cfg.total_steps:
-        for batch in train_ds.iter_batchs(cfg.batch_size, shuffle=True, seed=cfg.seed + step):
+        for batch in train_ds.iter_batches(cfg.batch_size, shuffle=True, seed=cfg.seed + step):
             train_key, step_key = jax.random.split(train_key)
             x1, cond = batch_to_arrays(batch)
 

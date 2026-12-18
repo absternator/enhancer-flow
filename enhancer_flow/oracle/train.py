@@ -21,7 +21,8 @@ import jax.numpy as jnp
 import numpy as np
 import optax
 from flax import nnx
-
+from orbax.checkpoint import v1 as ocp
+from etils import epath
 from ..config import Config
 from ..tracking import init_tracking
 from .deepstarr import (
@@ -80,7 +81,7 @@ def run(data_dir: str, out_dir: str, variant: int, seed: int,
     step, t0, losses = 0, time.time(), []
 
     while step < total_steps:
-        for batch in train_ds.iter_batchs(batch_size, shuffle=True, seed=seed + step):
+        for batch in train_ds.iter_batches(batch_size, shuffle=True, seed=seed + step):
             onehot = jnp.asarray(batch["x1"])
             target = jnp.asarray(batch["cond"])
             loss = oracle_train_step(model, optimizer, onehot, target)
@@ -100,10 +101,10 @@ def run(data_dir: str, out_dir: str, variant: int, seed: int,
     tracker.finish()
 
     if not smoke:
-        import orbax.checkpoint as ocp
-        path = Path(out_dir).absolute() / f"oracle_v{variant}"
-        ckpt = ocp.StandardCheckpointer()
-        ckpt.save(path / "state", nnx.state(model))
+        path = (epath.Path(out_dir).absolute() / f"oracle_v{variant}").resolve()
+        preservation_policy = ocp.training.preservation_policies.LatestN(n=1)
+        with ocp.training.Checkpointer(path, preservation_policy=preservation_policy) as ckptr: # type: ignore[arg-type]
+            ckptr.save_checkpointables(0, {"state": nnx.state(model)}, overwrite=True)
         print(f"[oracle v{variant}] saved -> {path}")
     else:
         # DeepSTARR reports ~0.68 (dev) / ~0.74 (hk) on real data; synthetic data
@@ -117,7 +118,7 @@ def main():
     ap.add_argument("--out_dir", default="./runs")
     ap.add_argument("--variant", type=int, default=0, help="0=main, 1=held-out")
     ap.add_argument("--seed", type=int, default=0)
-    ap.add_argument("--total_steps", type=int, default=15000)
+    ap.add_argument("--total_steps", type=int, default=20000)
     ap.add_argument("--batch_size", type=int, default=128)
     ap.add_argument("--lr", type=float, default=2e-3)
     ap.add_argument("--smoke", action="store_true")

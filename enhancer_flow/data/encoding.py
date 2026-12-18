@@ -6,7 +6,7 @@ ALPHABET = "ACGT"
 VOCAB_SIZE = len(ALPHABET)
 _CHAR_TO_IDX = {c: i for i, c in enumerate(ALPHABET)}
 _UNIFORM = np.full(VOCAB_SIZE, 1.0 / VOCAB_SIZE, dtype=np.float32)
-
+_COMPLEMENT_ORDER = [3, 2, 1, 0]  # A<->T, C<->G
 
 def seq_to_indices(seq: str) -> np.ndarray:
     """``str`` of length L -> int array ``(L,)`` in 0..3, with -1 for unknowns."""

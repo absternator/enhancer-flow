@@ -22,3 +22,5 @@ Key papers:
 - Stark et al. 2024 — *Dirichlet Flow Matching* ([arXiv:2402.05841](https://arxiv.org/abs/2402.05841))
 - de Almeida et al. 2022 — *DeepSTARR* (*Nature Genetics*, [s41588-022-01048-5](https://www.nature.com/articles/s41588-022-01048-5))
 - Peebles & Xie, 2023 — Scalable Diffusion Models with Transformers (DiT, arXiv:2212.09748) — the AdaLN-Zero backbone our denoiser adapts.
+
+
