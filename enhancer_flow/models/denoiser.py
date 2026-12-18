@@ -29,13 +29,36 @@ def dirichlet_time_embedding(
     """
     # Normalized log-concentration, still in [0, 1]. tau(t) = log(a(t)) / log(t_max)
     a_t, _ = concentration_schedule(t, t_max=t_max)
-    tau = jnp.log(a_t) / jnp.log(jnp.float32(time_scale))
+    tau = jnp.log(a_t) / jnp.log(jnp.float32(t_max))
 
     # sinosoidal embedding of tau, with geometric frequencies from 1 to 1/max_period.
     half = dim // 2
     freqs = jnp.exp(-jnp.log(max_period) * jnp.arange(half, dtype=jnp.float32) / half)  # (half,)
     angles = tau.astype(jnp.float32)[:, None] * time_scale * freqs[None, :]
     return jnp.concatenate([jnp.sin(angles), jnp.cos(angles)], axis=-1)
+
+
+def sinusoidal_time_embedding(
+    t: Float[Array, "B"],
+    dim: int,
+    *,
+    max_period: float = 10_000.0,
+    time_scale: float = 1000.0,
+) -> Float[Array, "B D"]:
+    """Standard DiT/DDPM sinusoidal embedding of linear ``t`` in [0,1].
+
+    Used by the masked-interpolant baselines (``dfm``, ``diffusion``), whose time
+    is linear in P(unmasked) — unlike the Dirichlet flow, which is log-spaced in
+    concentration. ``t`` is scaled by ``time_scale`` so adjacent steps are
+    resolved at every frequency, matching the usual 0..1000 timestep range.
+    """
+    half = dim // 2
+    freqs = jnp.exp(-jnp.log(max_period) * jnp.arange(half, dtype=jnp.float32) / half)  # (half,)
+    angles = t.astype(jnp.float32)[:, None] * time_scale * freqs[None, :]
+    return jnp.concatenate([jnp.sin(angles), jnp.cos(angles)], axis=-1)
+
+
+TimeEmbed = Literal["dirichlet", "sinusoidal"]
 
 
 class ConditionEmbedder(nnx.Module):
@@ -276,11 +299,13 @@ class DenoiserDiT(nnx.Module):
         is_vector_cond: bool = True,
         num_classes: int = 0,
         conv_layers: int = 3,
+        time_embed: TimeEmbed = "dirichlet",
         compute_dtype=jnp.float32,
         attn_impl: AttentionImpl = None,
         rngs: nnx.Rngs,
     ):
         self.seq_len = seq_len
+        self.time_embed = time_embed
         self.d_model = d_model
         self.embed = nnx.Linear(VOCAB_SIZE, d_model, rngs=rngs)
         self.conv_stem = ConvStem(d_model, n_layers=conv_layers, rngs=rngs)
@@ -309,7 +334,8 @@ class DenoiserDiT(nnx.Module):
         h = self.embed(xt)  # (B,L,D)
         h = self.conv_stem(h)  # (B,L,D)
         # conditioning vector = time features (MLP) + condition embedding
-        t_feat = dirichlet_time_embedding(t, self.d_model)  # (B,D)
+        embed_t = dirichlet_time_embedding if self.time_embed == "dirichlet" else sinusoidal_time_embedding
+        t_feat = embed_t(t, self.d_model)  # (B,D)
         t_emb = self.time_mlp_out(nnx.silu(self.time_mlp_in(t_feat)))  # (B,D)
         c_emb = self.cond_embed(cond, drop_mask=cond_drop)  # (B,D)
         c = t_emb + c_emb  # (B,D)

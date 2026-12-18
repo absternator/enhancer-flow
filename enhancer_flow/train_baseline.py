@@ -31,7 +31,7 @@ from .flows import discrete_diffusion as dd
 from .flows import discrete_fm as dfm
 from .models import ARTransformer, DenoiserDiT, ar_loss
 from .tracking import init_tracking
-from .training import build_optimizer
+from .training import build_optimizer, update_ema
 from omegaconf import OmegaConf
 
 
@@ -105,9 +105,11 @@ def run(method: str, cfg: Config) -> None:
                               n_blocks=cfg.n_blocks, n_heads=cfg.n_heads, rngs=nnx.Rngs(cfg.seed))
     else:
         model = DenoiserDiT(seq_len=cfg.seq_len, d_model=cfg.d_model, n_blocks=cfg.n_blocks,
-                            n_heads=cfg.n_heads, conv_layers=cfg.conv_layers, rngs=nnx.Rngs(cfg.seed))
+                            n_heads=cfg.n_heads, conv_layers=cfg.conv_layers,
+                            time_embed="sinusoidal", rngs=nnx.Rngs(cfg.seed))
 
     opt = nnx.Optimizer(model, build_optimizer(cfg), wrt=nnx.Param)
+    ema_state = jax.tree.map(jnp.copy, nnx.state(model, nnx.Param))
     step_fn = _make_step(method, cfg)
     n_params = sum(int(p.size) for p in jax.tree.leaves(nnx.state(model, nnx.Param)))
     print(f"[baseline:{method}] {n_params/1e6:.2f}M params, L={cfg.seq_len}")
@@ -119,6 +121,7 @@ def run(method: str, cfg: Config) -> None:
             cond = jnp.asarray(batch["cond"])
             key, sk = jax.random.split(key)
             loss = step_fn(model, opt, x1_ids, cond, sk)
+            ema_state = update_ema(ema_state, nnx.state(model, nnx.Param), cfg.ema_decay)
             losses.append(float(loss))
             step += 1
             if step % cfg.log_every == 0 or (smoke and step % 5 == 0):
@@ -136,7 +139,11 @@ def run(method: str, cfg: Config) -> None:
         path = (epath.Path(cfg.out_dir).absolute() / cfg.run_name).resolve()
         preservation_policy = ocp.training.preservation_policies.LatestN(n=1)
         with ocp.training.Checkpointer(path, preservation_policy=preservation_policy) as ckptr:  # type: ignore[arg-type]
-            ckptr.save_checkpointables(0, {"state": nnx.state(model)}, overwrite=True)
+            ckptr.save_checkpointables(
+                cfg.total_steps,
+                {"state": nnx.state(model, nnx.Param), "ema_state": ema_state},
+                overwrite=True,
+            )
         print(f"[baseline:{method}] saved -> {path}")
     else:
         assert np.isfinite(final) and final < float(np.log(4)) + 0.5

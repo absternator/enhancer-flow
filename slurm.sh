@@ -10,4 +10,4 @@
 # uv run -m enhancer_flow.oracle.train --data_dir ./data_cache --variant 1 --use_wandb
 MODES=(ar diffusion dfm)
 MODE=${MODES[$SLURM_ARRAY_TASK_ID]}
-uv run -m enhancer_flow.train_baseline +experiment=phase3_baseline mode=$MODE use_wandb=True eval_every=500
+uv run -m enhancer_flow.train_baseline +experiment=phase3_baseline mode=$MODE use_wandb=True
