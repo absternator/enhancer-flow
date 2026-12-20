@@ -64,7 +64,8 @@ class Config:
     early_stop_min_delta: float = 0.0
     early_stop_patience: int = 10
     restore_best: bool = True
-    ckpt_dir: str = "${out_dir}/${run_name}/checkpoints"
+    run_dir: str = "${out_dir}/${run_name}"
+    ckpt_dir: str = "${run_dir}/checkpoints"
 
     # --- experiment tracking (wandb) ---
     use_wandb: bool = False

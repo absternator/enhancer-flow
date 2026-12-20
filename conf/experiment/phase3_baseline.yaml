@@ -6,4 +6,3 @@ dataset: deepstarr
 seq_len: 249
 conditional: true
 batch_size: 256
-d_model: 384

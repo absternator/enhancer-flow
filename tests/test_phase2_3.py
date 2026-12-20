@@ -6,6 +6,8 @@ from enhancer_flow.flows.sampler import generate
 from enhancer_flow.flows import discrete_diffusion as dd
 from enhancer_flow.flows import discrete_fm as dfm
 from enhancer_flow.models import ARTransformer, ar_loss, ar_sample
+from enhancer_flow.accel.distillation import make_teacher_endpoints, distill_step, one_step_generate
+from enhancer_flow.accel.reflow import generate_couplings, reflow_step
 import jax
 
 L, B, K = 32, 8, 4
@@ -69,3 +71,26 @@ def test_discrete_fm_train_and_sample():
     out = dfm.dfm_sample(model, jax.random.key(4), _cond(), L, num_steps=8)
     assert out.shape == (B, L) and jnp.all(out < K)
 
+# ---------------- Phase 3: acceleration ----------------
+def test_distillation_roundtrip():
+    import optax
+    teacher = _denoiser()
+    student = _denoiser()
+    opt = nnx.Optimizer(student, optax.adam(1e-3), wrt=nnx.Param)
+    x0, x1_ids = make_teacher_endpoints(teacher, jax.random.key(0), _cond(), L, num_steps=4)
+    assert x0.shape == (B, L, K) and x1_ids.shape == (B, L)
+    loss = distill_step(student, opt, x0, x1_ids, _cond())
+    assert jnp.isfinite(loss)
+    gen = one_step_generate(student, jax.random.key(1), _cond(), L)
+    assert gen.shape == (B, L)
+
+
+def test_reflow_roundtrip():
+    import optax
+    model = _denoiser()
+    student = _denoiser()
+    opt = nnx.Optimizer(student, optax.adam(1e-3), wrt=nnx.Param)
+    x0, x1 = generate_couplings(model, jax.random.key(0), _cond(), L, num_steps=4)
+    assert x0.shape == (B, L, K) and x1.shape == (B, L, K)
+    loss = reflow_step(student, opt, x0, x1, _cond(), jax.random.key(1))
+    assert jnp.isfinite(loss)

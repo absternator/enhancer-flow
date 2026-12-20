@@ -1,0 +1,22 @@
+# @package _global_
+# Phase 3 — acceleration (distillation / reflow) of a trained teacher.
+# teacher_dir is the checkpoint dir written by enhancer_flow.train (<run>/checkpoints);
+# the student inherits the teacher's architecture and starts from its weights.
+#   python -m enhancer_flow.train_accel +experiment=phase3_accel mode=distill \
+#       teacher_dir=runs/<timestamp>/phase2_cond_cfg/checkpoints
+run_name: phase3_accel
+dataset: deepstarr
+seq_len: 249
+conditional: true
+mode: distill
+
+# Every step runs the full teacher ODE online, so a step costs ~teacher_nfe forward
+# passes (~30x a phase2 train step; 2x more with fm_cfg_weight>0). 3000 steps is
+# roughly the compute of the 10k-step teacher run — the student only has to
+# fine-tune from the teacher, not learn from scratch.
+teacher_nfe: 100       # match the reference sampler (sample_steps=100)
+accel_steps: 3000
+fm_cfg_weight: 0.0     # 0 = plain conditional teacher; >0 = bake CFG weight w into the student
+batch_size: 256        # same as the teacher
+lr: 1.0e-4             # fine-tuning from teacher weights: below phase2's 3e-4
+log_every: 50          # fewer steps than phase2, so log more often

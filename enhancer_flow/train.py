@@ -251,6 +251,9 @@ def main(cfg: Config) -> None:
 
     if not validate_smoke_run(cfg, result.final_train_loss):
         save_checkpoint(cfg, model, result.ema_state)
+        with open(epath.Path(cfg.ckpt_dir).resolve() / "config.yaml", "w") as f:
+            OmegaConf.save(cfg, f)  # save config as well
+
 
     tracker.finish()
 
