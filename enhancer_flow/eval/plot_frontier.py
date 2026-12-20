@@ -59,8 +59,12 @@ _METHOD_STYLE = {
 }
 
 
-_VARIANT_LINESTYLES = ["-", "--", ":", "-."]
-_VARIANT_MARKERS = ["D", "X", "h", "<", ">", "p"]
+# Variants of one base method (e.g. the eight flow-map loss combos) each get their own
+# color + marker so they can be told apart; variant 0 keeps the base method's color.
+# These avoid the blue/red used for the ODE / distilled series.
+_VARIANT_LINESTYLES = ["-", "--", "-.", ":"]
+_VARIANT_MARKERS = ["D", "X", "h", "<", ">", "p", "*", "P"]
+_VARIANT_COLORS = ["#ff7f0e", "#9467bd", "#17becf", "#8c564b", "#e377c2", "#bcbd22", "#7f7f7f"]
 
 
 def _base(method: str) -> str | None:
@@ -73,8 +77,9 @@ def _base(method: str) -> str | None:
 
 
 def _style(method: str, variant: int = 0) -> dict:
-    """Style for ``method``. Variants of one base method (``flow_map_*``) share its
-    color but differ in marker/linestyle, ``variant`` being their order of appearance."""
+    """Style for ``method``. Variants of one base method (``flow_map_*``) differ in
+    color, marker and linestyle, ``variant`` being their order of appearance (variant 0
+    keeps the base method's color)."""
     base = _base(method)
     if base is None:
         return {"label": method, "color": "#555555", "marker": "x", "ls": "-"}
@@ -82,7 +87,9 @@ def _style(method: str, variant: int = 0) -> dict:
     st["ls"] = _VARIANT_LINESTYLES[variant % len(_VARIANT_LINESTYLES)]
     if method != base:
         st["label"] = f"{st['label']} ({method[len(base) + 1:].replace('_', ' ')})"
-        st["marker"] = _VARIANT_MARKERS[variant % len(_VARIANT_MARKERS)] if variant else st["marker"]
+        if variant:
+            st["marker"] = _VARIANT_MARKERS[variant % len(_VARIANT_MARKERS)]
+            st["color"] = _VARIANT_COLORS[(variant - 1) % len(_VARIANT_COLORS)]
     return st
 
 
@@ -131,17 +138,17 @@ def _draw_series(ax, groups, styles, key: str) -> None:
             continue
         st = styles[method]
         x, y = [r["nfe"] for r in rows], [r[key] for r in rows]
-        ax.plot(x, y, color=st["color"], marker=st["marker"], markersize=8, linewidth=1.8,
+        ax.plot(x, y, color=st["color"], marker=st["marker"], markersize=4.5, linewidth=1.2,
                 linestyle=st["ls"], label=st["label"], alpha=0.9, zorder=3)
         err = [r.get(f"{key}_std", 0.0) or 0.0 for r in rows]
         if any(e > 0 for e in err):
-            ax.errorbar(x, y, yerr=err, fmt="none", ecolor=st["color"], elinewidth=1.2,
-                        capsize=3, alpha=0.8, zorder=2)
+            ax.errorbar(x, y, yerr=err, fmt="none", ecolor=st["color"], elinewidth=0.9,
+                        capsize=2, alpha=0.8, zorder=2)
         gx = [r["nfe"] for r in rows if r.get("guided")]
         if gx:  # white fill over the marker -> hollow = guided at sampling time
             ax.plot(gx, [r[key] for r in rows if r.get("guided")], linestyle="none",
-                    marker=st["marker"], markersize=8, markerfacecolor="white",
-                    markeredgecolor=st["color"], markeredgewidth=1.6, zorder=4)
+                    marker=st["marker"], markersize=4.5, markerfacecolor="white",
+                    markeredgecolor=st["color"], markeredgewidth=1.1, zorder=4)
 
 
 def _format_nfe_axis(ax, points: list[dict]) -> None:
