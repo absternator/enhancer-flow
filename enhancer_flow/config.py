@@ -52,6 +52,7 @@ class Config:
     teacher_dir: str = ""               # run dir of a trained teacher (accel/flowmap)
     teacher_nfe: int = 100              # teacher ODE steps when distilling
     accel_steps: int = 20_000           # steps for the acceleration/flow-map stage
+    cond_noise_std: float = 0.5         # Gaussian jitter on the real train conditions fed to the teacher
     # Phase 4 flow-map specifics:
     fm_parametrization: str = "endpoint"  # "velocity" (Boffi) | "endpoint" (Roos 2026)
     fm_cfg_weight: float = 0.0          # >0: distill a GUIDED teacher (controllability); 0=plain

@@ -34,7 +34,7 @@ from .config import Config, register_configs
 from .data import ConditionSpec
 from .models import DenoiserDiT, build_model
 from .tracking import init_tracking
-from .train import count_parameters, save_checkpoint
+from .train import count_parameters, load_datasets, save_checkpoint
 from .training import build_optimizer, update_ema
 
 log = logging.getLogger(__name__)
@@ -99,7 +99,7 @@ def run(mode: str, cfg: Config) -> None:
     teacher_dir = epath.Path(cfg.teacher_dir).resolve() if cfg.teacher_dir else None
     if smoke:
         teacher_dir = None
-        cfg.conditional = True
+        cfg.dataset, cfg.conditional = "synthetic", True
         cfg.seq_len, cfg.d_model, cfg.n_blocks, cfg.n_heads = 64, 64, 2, 4
         cfg.batch_size, cfg.accel_steps, cfg.teacher_nfe = 16, 20, 4
     elif teacher_dir is None:
@@ -113,24 +113,29 @@ def run(mode: str, cfg: Config) -> None:
     cfg.run_name = f"{cfg.run_name}_{mode}"
     tracker = init_tracking(cfg, smoke=smoke, job_type=f"accel_{mode}")
 
-    cond_spec = ConditionSpec(kind="vector", dim=cfg.cond_dim)
-    teacher = load_teacher(cfg, cond_spec, teacher_dir)
+    splits = load_datasets(cfg)
+    # only the train conditions are used (val/test stay untouched for evaluation);
+    # the data sequences themselves are never needed — the teacher supplies targets
+    train_conds = jnp.asarray(splits.train.conditions, dtype=jnp.float32)
+    teacher = load_teacher(cfg, splits.cond_spec, teacher_dir)
     # student starts from the teacher (standard for distillation / reflow)
-    student = build_model(cfg, cond_spec, nnx.Rngs(cfg.seed + 1))
+    student = build_model(cfg, splits.cond_spec, nnx.Rngs(cfg.seed + 1))
     nnx.update(student, jax.tree.map(jnp.copy, nnx.state(teacher, nnx.Param)))
 
     opt = nnx.Optimizer(student, build_optimizer(cfg), wrt=nnx.Param)
     ema_state = jax.tree.map(jnp.copy, nnx.state(student, nnx.Param))
     step_fn = _make_step(mode, cfg)
     print(f"[accel:{mode}] {count_parameters(student) / 1e6:.2f}M params, L={cfg.seq_len}, "
-          f"teacher NFE={cfg.teacher_nfe}, cfg_weight={cfg.fm_cfg_weight or None}")
+          f"teacher NFE={cfg.teacher_nfe}, cfg_weight={cfg.fm_cfg_weight or None}, "
+          f"cond_noise_std={cfg.cond_noise_std}, n_conds={len(train_conds)}")
 
     key, t0, losses = jax.random.key(cfg.seed), time.time(), []
     for step in range(1, cfg.total_steps + 1):
-        # standardized (dev, hk) targets ~ N(0, I): covers off-diagonal corners the
-        # real (correlated) data rarely visits; the teacher supplies the targets
-        key, kc, ks = jax.random.split(key, 3)
-        cond = jax.random.normal(kc, (cfg.batch_size, cfg.cond_dim))
+        # real train conditions + Gaussian jitter: keeps the real (correlated, heavy-tailed)
+        # density but spreads into off-diagonal regions the data rarely visits
+        key, ki, kn, ks = jax.random.split(key, 4)
+        idx = jax.random.randint(ki, (cfg.batch_size,), 0, len(train_conds))
+        cond = train_conds[idx] + cfg.cond_noise_std * jax.random.normal(kn, (cfg.batch_size, train_conds.shape[1]))
         loss = step_fn(teacher, student, opt, cond, ks)
         ema_state = update_ema(ema_state, nnx.state(student, nnx.Param), cfg.ema_decay)
         losses.append(float(loss))

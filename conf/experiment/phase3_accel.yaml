@@ -16,6 +16,7 @@ mode: distill
 # fine-tune from the teacher, not learn from scratch.
 teacher_nfe: 100       # match the reference sampler (sample_steps=100)
 accel_steps: 3000
+cond_noise_std: 0.5    # conds = real train (dev,hk) + N(0, std^2); 0 = real only
 fm_cfg_weight: 0.0     # 0 = plain conditional teacher; >0 = bake CFG weight w into the student
 batch_size: 256        # same as the teacher
 lr: 1.0e-4             # fine-tuning from teacher weights: below phase2's 3e-4
