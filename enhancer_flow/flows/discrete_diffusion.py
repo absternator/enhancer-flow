@@ -87,10 +87,15 @@ def diffusion_sample(model, key: Array, cond: Float[Array, "B C"], seq_len: int,
         conf = jax.nn.softmax(logits, -1).max(-1)
         conf = jnp.where(toks == MASK_ID, conf, -jnp.inf)  # only consider masked
         n_keep = jnp.round(keep_masked_frac * seq_len).astype(jnp.int32)
-        # threshold: keep the n_keep least-confident masked positions masked
-        thresh = jnp.sort(conf, axis=-1)[jnp.arange(b), jnp.clip(n_keep, 0, seq_len - 1)]
-        still_masked = (conf < thresh[:, None]) & (toks == MASK_ID)
-        new = jnp.where((toks == MASK_ID) & (~still_masked), pred, toks)
+        # keep the n_keep least-confident masked positions masked. Rank all
+        # positions by confidence (already-unmasked ones are -inf, so they occupy
+        # ranks 0..U-1); a masked position's rank *among masked* is rank - U.
+        # Rank-based selection keeps exactly n_keep masked, even with ties.
+        is_masked = toks == MASK_ID
+        n_unmasked = (~is_masked).sum(-1, keepdims=True)           # (B,1)
+        rank = jnp.argsort(jnp.argsort(conf, axis=-1), axis=-1)    # (B,L)
+        still_masked = is_masked & ((rank - n_unmasked) < n_keep)
+        new = jnp.where(is_masked & (~still_masked), pred, toks)
         return (new, k), None
 
     (tokens, _), _ = jax.lax.scan(step, (tokens, key), jnp.arange(num_steps))

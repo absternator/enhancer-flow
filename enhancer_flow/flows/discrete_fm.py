@@ -53,7 +53,6 @@ def dfm_sample(model, key: Array, cond: Float[Array, "B C"], seq_len: int,
         x_in = to_input_onehot(toks)
         tvec = jnp.full((b,), t)
         logits = model(x_in, tvec, cond)
-        probs = jax.nn.softmax(logits, -1)
         # unmask probability for this step (clipped to avoid 1/(1-t) blow-up)
         p_unmask = jnp.clip(dt / jnp.maximum(1.0 - t, 1e-3), 0.0, 1.0)
         k, k1, k2 = jax.random.split(k, 3)

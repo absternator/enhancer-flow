@@ -96,7 +96,8 @@ def nfe_quality_frontier(points: list[tuple[int, float]]) -> list[tuple[int, flo
     ``quality`` here is whatever single scalar you headline (e.g. -FBD or
     on-target). Returns the Pareto-efficient frontier sorted by NFE.
     """
-    points = sorted(points)
+    # ascending NFE; at equal NFE the BEST quality first so a dominated tie isn't kept
+    points = sorted(points, key=lambda p: (p[0], -p[1]))
     frontier: list[tuple[int, float]] = []
     best = -np.inf
     for nfe, quality in points:

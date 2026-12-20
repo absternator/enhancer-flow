@@ -1,0 +1,26 @@
+# @package _global_
+# Phase 4 — flow maps / consistency (1-2 NFE generation). Pick mode + parametrization.
+# teacher_dir is the checkpoint dir written by enhancer_flow.train (<run>/checkpoints);
+# for teacher-based modes the student inherits the teacher's architecture (the flow map
+# itself starts from a fresh init: its two-time head differs from the denoiser's).
+#   teacher-based:  python -m enhancer_flow.train_flowmap +experiment=phase4_flowmap \
+#                       mode=endpoint fm_cfg_weight=2.0 \
+#                       teacher_dir=runs/<timestamp>/phase2_cond_cfg/checkpoints
+#   teacher-free:   python -m enhancer_flow.train_flowmap +experiment=phase4_flowmap \
+#                       mode=bootstrap        # no teacher_dir; arch below is used as-is
+# modes: lmm | consistency | endpoint | bootstrap
+# fm_parametrization: endpoint (Roos 2026, default) | velocity (Boffi-style)
+# fm_cfg_weight: >0 distills a GUIDED teacher so the 1-step student stays controllable
+#   (baked in: sample the student with no extra guidance); ignored by bootstrap.
+run_name: phase4_flowmap
+dataset: deepstarr
+seq_len: 249
+conditional: true
+mode: endpoint
+fm_parametrization: endpoint
+fm_cfg_weight: 2.0
+
+# Each step costs ~1-3 teacher forwards (no ODE rollout, unlike phase3 distill/reflow),
+# so it needs many more steps than phase3's 3000.
+accel_steps: 10000
+lr: 1.0e-4             # below phase2's 3e-4
