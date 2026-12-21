@@ -1,9 +1,9 @@
 # Hydra composition root for all training entry points.
 # Examples:
-#   python -m enhancer_flow.train experiment=phase1
-#   python -m enhancer_flow.train experiment=phase2 d_model=512 use_wandb=true
-#   python -m enhancer_flow.train experiment=smoke           # tiny CPU run
-#   python -m enhancer_flow.train_baseline experiment=phase3_baseline mode=ar
+#   python -m enhancer_flow.train +experiment=phase1
+#   python -m enhancer_flow.train +experiment=phase2 d_model=512 use_wandb=true
+#   python -m enhancer_flow.train +experiment=smoke           # tiny CPU run
+#   python -m enhancer_flow.train_baseline +experiment=phase3_baseline mode=ar
 defaults:
   - base_config          # the structured Config schema
   - _self_

@@ -8,7 +8,7 @@ unmasks.
 The write-up's clean unifying point: **masked discrete diffusion is a special
 case of discrete flow matching** — same denoiser target (predict clean tokens),
 different corruption process and sampler. We reuse the SAME DiT denoiser as the
-flow model (with a 5th input channel for [MASK]) so the comparison isolates the
+flow model (with the uniform point encoding [MASK]) so the comparison isolates the
 generative *process*, not the architecture.
 
 NFE here = number of unmasking iterations, directly comparable to flow NFE.
@@ -18,7 +18,6 @@ from __future__ import annotations
 
 import jax
 import jax.numpy as jnp
-from flax import nnx
 from jaxtyping import Array, Float, Int
 
 VOCAB_SIZE = 4
@@ -69,6 +68,8 @@ def diffusion_loss(logits: Array, tokens: Int[Array, "B L"], mask: Array) -> Arr
 def diffusion_sample(model, key: Array, cond: Float[Array, "B C"], seq_len: int,
                      *, num_steps: int = 20, temperature: float = 1.0) -> Array:
     """Iterative unmasking from fully-masked to clean. NFE = num_steps."""
+    if num_steps < 1 or temperature <= 0:
+        raise ValueError("Use positive steps and temperature")
     b = cond.shape[0]
     tokens = jnp.full((b, seq_len), MASK_ID, dtype=jnp.int32)
     times = jnp.linspace(1.0, 0.0, num_steps + 1)

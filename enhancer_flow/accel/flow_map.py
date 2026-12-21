@@ -13,8 +13,7 @@ Teacher-based distillation (needs a trained Phase-1/2 denoiser):
                                      tangent condition d/dt X_{s,t} = b_t(X_{s,t})
                                      with the teacher velocity as b; d/dt via JVP.
   - ``consistency_distill_step`` -- MSE endpoint consistency with an EMA target.
-  - ``endpoint_consistency_step``-- cross-entropy endpoint consistency (Roos 2026
-                                     ECLD flavour); better-scaled for categorical.
+  - ``endpoint_consistency_step``-- anchored cross-entropy endpoint consistency.
 
 Teacher-free self-distillation (no denoiser; the map teaches itself):
   - ``bootstrap_distill_step``   -- semigroup/self-consistency: a single big jump
@@ -48,7 +47,7 @@ from ..flows.paths import sample_dirichlet_path, vector_field_from_logits
 from ..flows.sampler import sample_prior
 from ..models.flow_map import (
     FlowMapDiT, apply_map, endpoint_from_map, flow_map_velocity, path_fraction,
-    project_to_simplex, project_tangent,
+    project_to_simplex,
 )
 
 VOCAB_SIZE = 4
@@ -103,12 +102,11 @@ def lmm_distill_step(student: FlowMapDiT, optimizer: nnx.Optimizer,
     xs = sample_dirichlet_path(k_path, x1_ids, s)
 
     def loss_fn(m):
-        def vfun(t_):
-            return flow_map_velocity(m, xs, s, t_, cond)
-        v, dv_dt = jax.jvp(vfun, (t,), (jnp.ones_like(t),))
-        dt = (t - s)[:, None, None]
-        X = apply_map(m, xs, s, t, cond)
-        dX_dt = v + dt * dv_dt
+        # Differentiate the actual jump including clipping and normalization.
+        # v + dt * dv/dt only differentiates the unprojected residual.
+        def jump(t_):
+            return apply_map(m, xs, s, t_, cond)
+        X, dX_dt = jax.jvp(jump, (t,), (jnp.ones_like(t),))
         target = teacher_velocity(teacher, jax.lax.stop_gradient(X), t, cond, cfg_weight=cfg_weight)
         target = jax.lax.stop_gradient(target)
         return jnp.mean((dX_dt - target) ** 2)
@@ -143,7 +141,10 @@ def consistency_distill_step(student: FlowMapDiT, target_model: FlowMapDiT,
     def loss_fn(m):
         pred = endpoint_from_map(m, xt, t, cond)
         tgt = jax.lax.stop_gradient(endpoint_from_map(target_model, xt_next, t_next, cond))
-        return jnp.mean((pred - tgt) ** 2)
+        # A constant predictor satisfies unanchored consistency exactly.
+        # Match the CE variant's relative supervised weight.
+        clean = jax.nn.one_hot(x1_ids, VOCAB_SIZE)
+        return jnp.mean((pred - tgt) ** 2) + 0.1 * jnp.mean((pred - clean) ** 2)
 
     loss, grads = nnx.value_and_grad(loss_fn)(student)
     optimizer.update(student, grads)
@@ -155,12 +156,12 @@ def endpoint_consistency_step(student: FlowMapDiT, target_model: FlowMapDiT,
                               optimizer: nnx.Optimizer, teacher: nnx.Module,
                               x1_ids: Array, cond: Array, key: Array,
                               *,  cfg_weight: float | None = None):
-    """Cross-entropy endpoint consistency (Roos et al. 2026 ECLD flavour).
+    """Anchored cross-entropy endpoint consistency.
 
     Same setup as ``consistency_distill_step`` but the consistency term is a
     cross-entropy between the student endpoint distribution and the EMA target,
-    plus a light anchor to the true endpoint. CE is better-scaled for categorical
-    data than MSE and is the loss Roos et al. recommend for the endpoint map.
+    plus a light anchor to the true endpoint. Only terminal jumps are trained.
+    This differs from ECLD, which also includes temporal drift.
     """
     b = x1_ids.shape[0]
     k_t, k_path = jax.random.split(key, 2)
@@ -192,7 +193,7 @@ def endpoint_consistency_step(student: FlowMapDiT, target_model: FlowMapDiT,
 def bootstrap_distill_step(student: FlowMapDiT, target_model: FlowMapDiT,
                            optimizer: nnx.Optimizer, x1_ids: Array, cond: Array,
                            key: Array, *,
-                           anchor_weight: float = 0.25, s_min: float = 0.05):
+                           anchor_weight: float = 0.25, s_min: float = 0.0):
     """One teacher-free self-distillation update (no denoiser needed).
 
     Enforces the SEMIGROUP property that defines a flow map: one big jump equals
@@ -210,8 +211,8 @@ def bootstrap_distill_step(student: FlowMapDiT, target_model: FlowMapDiT,
     it to large jumps. Result: a flow map trained with no separate teacher model.
     """
     b = x1_ids.shape[0]
-    k1, k2, k3, k_path = jax.random.split(key, 4)
-    # s <= u <= t, with s floored away from 0 where anchor velocities blow up
+    k1, _, _, k_path = jax.random.split(key, 4)
+    # Include the high-noise interval used at inference.
     r = jnp.sort(jax.random.uniform(k1, (b, 3), minval=s_min, maxval=1.0), axis=1)
     s, u, t = r[:, 0], r[:, 1], r[:, 2]
     xs = sample_dirichlet_path(k_path, x1_ids, s)
@@ -220,8 +221,9 @@ def bootstrap_distill_step(student: FlowMapDiT, target_model: FlowMapDiT,
     # Clip its magnitude so the (sharp, near-vertex) anchor cannot dominate the
     # semigroup term and destabilise training.
     true_logits = 30.0 * jax.nn.one_hot(x1_ids, VOCAB_SIZE)
-    v_anchor = vector_field_from_logits(true_logits, xs, s )
-    v_anchor = jnp.clip(v_anchor, -2.0, 2.0)
+    v_anchor = vector_field_from_logits(true_logits, xs, s)
+    # Uniform rescaling bounds the largest coordinate while preserving tangency.
+    v_anchor /= jnp.maximum(1.0, jnp.max(jnp.abs(v_anchor), axis=-1, keepdims=True) / 2.0)
     v_anchor = jax.lax.stop_gradient(v_anchor)
 
     def loss_fn(m):
@@ -286,6 +288,8 @@ def flow_map_generate(model: FlowMapDiT, key: Array, cond: Float[Array, "B C"],
     ``cfg_weight`` set, each jump applies classifier-free guidance. Returns clean
     ids, or the final simplex state if ``return_simplex``.
     """
+    if num_steps < 1:
+        raise ValueError("Use at least one jump")
     b = cond.shape[0]
     x = sample_prior(key, b, seq_len)
     times = np.linspace(0.0, 1.0, num_steps + 1)  # numpy: concrete, so this also works under jit

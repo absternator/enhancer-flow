@@ -35,7 +35,7 @@ class PWM:
         """
         p = self.matrix + pseudocount
         p /= p.sum(axis=1, keepdims=True)
-        return np.log2(p / (background + pseudocount))
+        return np.log2(p / ((background + pseudocount) / (background + pseudocount).sum()))
 
     def max_score(self, **kw) -> float:
         """Best achievable log-odds score (sum of per-position column maxima).
@@ -65,7 +65,7 @@ def make_toy_pwm(name: str, consensus: str, strength: float = 0.8) -> PWM:
     return PWM(name=name, matrix=matrix)
 
 
-def load_jasper_motifs(tax_group: str = "insects", collection: str = "CORE", limit: int | None = None) -> list[PWM]:
+def load_jaspar_motifs(tax_group: str = "insects", collection: str = "CORE", limit: int | None = None) -> list[PWM]:
     """Load real PWMs from JASPAR via the optional ``pyjaspar`` dependency.
 
     For DeepSTARR (Drosophila) use ``tax_group="insects"``. Returns a list of
@@ -84,11 +84,14 @@ def load_jasper_motifs(tax_group: str = "insects", collection: str = "CORE", lim
     out: list[PWM] = []
 
     for m in motifs[: limit or len(motifs)]:
-        pwm = np.array(m.counts.normalize(pseudocounts=0.0))
+        pwm = m.counts.normalize(pseudocounts=0.0)
         matrix = np.stack([pwm[c] for c in ALPHABET], axis=1) # W, 4
         out.append(PWM(name=m.matrix_id + "_" + (m.name or ""), matrix=matrix))
 
     return out
+
+
+load_jasper_motifs = load_jaspar_motifs  # original spelling
 
 
 # ---------------------------------------------------------------------------
@@ -233,7 +236,7 @@ def run_fimo(fasta_path: str | Path, meme_motifs_path: str | Path,
     dependency-free default.
     """
     out = Path(out_dir)
-    cmd = ["fimo", "--oc", str(out), "--thresh", str(qval_thresh),
+    cmd = ["fimo", "--oc", str(out), "--qv-thresh", "--thresh", str(qval_thresh),
            str(meme_motifs_path), str(fasta_path)]
     try:
         subprocess.run(cmd, check=True, capture_output=True, text=True)

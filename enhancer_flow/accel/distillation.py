@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import jax
 import jax.numpy as jnp
 from flax import nnx
 from jaxtyping import Array, Float
@@ -9,7 +8,7 @@ from enhancer_flow.models.denoiser import DenoiserDiT
 
 from ..flows.guidance import make_cfg_velocity, make_plain_velocity
 from ..flows.paths import denoising_ce_loss
-from ..flows.sampler import generate, sample_prior
+from ..flows.sampler import sample_prior
 
 
 def make_teacher_endpoints(

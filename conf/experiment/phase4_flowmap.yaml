@@ -22,5 +22,5 @@ fm_cfg_weight: 2.0
 
 # Each step costs ~1-3 teacher forwards (no ODE rollout, unlike phase3 distill/reflow),
 # so it needs many more steps than phase3's 3000.
-accel_steps: 10000
+accel_steps: 15000
 lr: 1.0e-4             # below phase2's 3e-4

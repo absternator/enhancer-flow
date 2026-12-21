@@ -11,8 +11,8 @@ Four modes. The first three distill a trained teacher; ``bootstrap`` is TEACHER-
 (the map teaches itself via the semigroup property):
 
   - lmm         : Lagrangian flow-map matching (tangent condition, JVP target)
-  - consistency : MSE endpoint consistency (EMA target)
-  - endpoint    : cross-entropy endpoint consistency (Roos 2026 ECLD flavour)
+  - consistency : anchored MSE endpoint consistency (EMA target)
+  - endpoint    : anchored cross-entropy endpoint consistency
   - bootstrap   : teacher-free semigroup self-distillation (no denoiser needed)
 
 Two parametrizations (``fm_parametrization``): ``endpoint`` (Roos 2026, default,
@@ -126,6 +126,8 @@ def run(mode: str, cfg: Config) -> None:
     if not teacher_free and not cfg.conditional:
         raise SystemExit("flow-map distillation needs a conditional (CFG-trained) teacher; "
                          "got conditional=false")
+    if teacher_free:
+        cfg.teacher_dir = ""
     if teacher_free and cfg.fm_cfg_weight:
         print(f"[flowmap] mode={mode} has no teacher to guide; ignoring fm_cfg_weight={cfg.fm_cfg_weight}")
         cfg.fm_cfg_weight = 0.0
@@ -187,18 +189,20 @@ def run(mode: str, cfg: Config) -> None:
     ema_model = build_flow_map(cfg, splits.cond_spec, cfg.seed + 1)
     nnx.update(ema_model, ema_state)
     cond0 = jnp.asarray(splits.val.conditions[:8], dtype=jnp.float32)
+    jumps = (1,) if mode in ("endpoint", "consistency") else (1, 2)
     gens = {n: flow_map_generate(ema_model, jax.random.key(99), cond0, cfg.seq_len, num_steps=n)
-            for n in (1, 2)}
-    print(f"  EMA gen shapes: 1-step {gens[1].shape}, 2-step {gens[2].shape}")
+            for n in jumps}
+    print("  EMA gen shapes", {n: g.shape for n, g in gens.items()})
     tracker.finish()
 
     if not smoke:
+        cfg.extra = {**cfg.extra, "field": "analytic", "objective_version": 2}
         save_checkpoint(cfg, student, ema_state)
         with open(epath.Path(cfg.ckpt_dir).resolve() / "config.yaml", "w") as f:
-            OmegaConf.save(cfg, f)  # same layout as train.py
+            OmegaConf.save(cfg, f, resolve=True)  # same layout as train.py
     else:
         assert np.isfinite(final) and gens[1].shape == (8, cfg.seq_len)
-        print(f"[smoke] PASS — {mode}/{cfg.fm_parametrization} flow map trains + generates in 1/2 steps")
+        print(f"[smoke] PASS — {mode}/{cfg.fm_parametrization} flow map trains and samples at {jumps}")
 
 
 @hydra.main(version_base=None, config_path="../conf", config_name="config")

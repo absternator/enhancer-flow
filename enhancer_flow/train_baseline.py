@@ -4,14 +4,14 @@ One entry point, three methods — all share the data pipeline and (for diffusio
 discrete-FM) the SAME DiT denoiser, so any quality gap reflects the generative
 *process*, not the architecture or data.
 
-    python -m enhancer_flow.train_baseline experiment=phase3_baseline mode=ar
-    python -m enhancer_flow.train_baseline experiment=phase3_baseline mode=diffusion
-    python -m enhancer_flow.train_baseline experiment=phase3_baseline mode=dfm
+    python -m enhancer_flow.train_baseline +experiment=phase3_baseline mode=ar
+    python -m enhancer_flow.train_baseline +experiment=phase3_baseline mode=diffusion
+    python -m enhancer_flow.train_baseline +experiment=phase3_baseline mode=dfm
 
 Smoke (synthetic, CPU, no wandb):
-    python -m enhancer_flow.train_baseline experiment=smoke mode=ar
-    python -m enhancer_flow.train_baseline experiment=smoke mode=diffusion
-    python -m enhancer_flow.train_baseline experiment=smoke mode=dfm
+    python -m enhancer_flow.train_baseline +experiment=smoke mode=ar
+    python -m enhancer_flow.train_baseline +experiment=smoke mode=diffusion
+    python -m enhancer_flow.train_baseline +experiment=smoke mode=dfm
 """
 
 from __future__ import annotations
@@ -91,6 +91,20 @@ def _make_step(method: str, cfg: Config):
     raise ValueError(f"unknown method {method}")
 
 
+def build_baseline(method: str, cfg: Config):
+    if method not in ("ar", "dfm", "diffusion"):
+        raise ValueError(f"Invalid baseline {method}")
+    if method == "ar":
+        model = ARTransformer(seq_len=cfg.seq_len, d_model=cfg.d_model,
+                              n_blocks=cfg.n_blocks, n_heads=cfg.n_heads, cond_dim=cfg.cond_dim, rngs=nnx.Rngs(cfg.seed))
+    else:
+        model = DenoiserDiT(seq_len=cfg.seq_len, d_model=cfg.d_model, n_blocks=cfg.n_blocks,
+                            n_heads=cfg.n_heads, conv_layers=cfg.conv_layers, cond_dim=cfg.cond_dim,
+                            time_embed="sinusoidal", rngs=nnx.Rngs(cfg.seed))
+
+    return model
+
+
 def run(method: str, cfg: Config) -> None:
     smoke = cfg.run_name == "smoke"
     if smoke:
@@ -100,14 +114,7 @@ def run(method: str, cfg: Config) -> None:
     tracker = init_tracking(cfg, smoke=smoke, job_type=f"baseline_{method}")
 
     train_ds = _data(cfg, smoke)
-    if method == "ar":
-        model = ARTransformer(seq_len=cfg.seq_len, d_model=cfg.d_model,
-                              n_blocks=cfg.n_blocks, n_heads=cfg.n_heads, rngs=nnx.Rngs(cfg.seed))
-    else:
-        model = DenoiserDiT(seq_len=cfg.seq_len, d_model=cfg.d_model, n_blocks=cfg.n_blocks,
-                            n_heads=cfg.n_heads, conv_layers=cfg.conv_layers,
-                            time_embed="sinusoidal", rngs=nnx.Rngs(cfg.seed))
-
+    model = build_baseline(method, cfg)
     opt = nnx.Optimizer(model, build_optimizer(cfg), wrt=nnx.Param)
     ema_state = jax.tree.map(jnp.copy, nnx.state(model, nnx.Param))
     step_fn = _make_step(method, cfg)
@@ -144,6 +151,7 @@ def run(method: str, cfg: Config) -> None:
                 {"state": nnx.state(model, nnx.Param), "ema_state": ema_state},
                 overwrite=True,
             )
+        (path / "config.yaml").write_text(OmegaConf.to_yaml(cfg, resolve=True))
         print(f"[baseline:{method}] saved -> {path}")
     else:
         assert np.isfinite(final) and final < float(np.log(4)) + 0.5

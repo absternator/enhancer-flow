@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import jax
 import jax.numpy as jnp
-from flax import nnx
 from jaxtyping import Array, Float, Int
 
 VOCAB_SIZE = 4
@@ -43,6 +42,8 @@ def dfm_sample(model, key: Array, cond: Float[Array, "B C"], seq_len: int,
     ``dt/(1-t)`` and resample masked positions from the predicted distribution.
     NFE = num_steps.
     """
+    if num_steps < 1:
+        raise ValueError("Use at least one step")
     b = cond.shape[0]
     tokens = jnp.full((b, seq_len), MASK_ID, dtype=jnp.int32)
     dt = 1.0 / num_steps
@@ -53,8 +54,8 @@ def dfm_sample(model, key: Array, cond: Float[Array, "B C"], seq_len: int,
         x_in = to_input_onehot(toks)
         tvec = jnp.full((b,), t)
         logits = model(x_in, tvec, cond)
-        # unmask probability for this step (clipped to avoid 1/(1-t) blow-up)
-        p_unmask = jnp.clip(dt / jnp.maximum(1.0 - t, 1e-3), 0.0, 1.0)
+        # unmask probability for this step; exactly one on the last step
+        p_unmask = 1.0 / (num_steps - i)
         k, k1, k2 = jax.random.split(k, 3)
         do_unmask = (jax.random.uniform(k1, (b, seq_len)) < p_unmask) & (toks == MASK_ID)
         sampled = jax.random.categorical(k2, logits)  # (B,L) draw from predicted clean
@@ -62,8 +63,4 @@ def dfm_sample(model, key: Array, cond: Float[Array, "B C"], seq_len: int,
         return (new, k), None
 
     (tokens, _), _ = jax.lax.scan(step, (tokens, key), jnp.arange(num_steps))
-    # force-decode any positions still masked at t=1 via the final argmax
-    x_in = to_input_onehot(tokens)
-    logits = model(x_in, jnp.full((b,), 1.0), cond)
-    final = jnp.where(tokens == MASK_ID, logits.argmax(-1).astype(jnp.int32), tokens)
-    return final
+    return tokens

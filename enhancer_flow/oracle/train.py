@@ -14,7 +14,6 @@ from __future__ import annotations
 
 import argparse
 import time
-from pathlib import Path
 
 import jax
 import jax.numpy as jnp
@@ -31,7 +30,7 @@ from .deepstarr import (
 
 def _eval_pearson(model: DeepSTARROracle, ds, batch_size: int) -> tuple[float, float]:
     preds, targets = [], []
-    for batch in ds.iter_batchs(batch_size, shuffle=False):
+    for batch in ds.iter_batches(batch_size, shuffle=False, drop_last=False):
         onehot = jnp.asarray(batch["x1"])
         target = jnp.asarray(batch["cond"])
         pred = model(onehot, train=False)
@@ -66,7 +65,7 @@ def run(data_dir: str, out_dir: str, variant: int, seed: int,
 
 
     model = build_oracle(seq_len, variant=variant, seed=seed)
-    scheduler = optax.warmup_cosine_decay_schedule(0.0, lr, 500, max(total_steps, 501), lr * 0.05)
+    scheduler = optax.warmup_cosine_decay_schedule(0.0, lr, 500, max(total_steps, 501), end_value=lr * 0.05)
     optimizer = nnx.Optimizer(
         model,
         optax.chain(

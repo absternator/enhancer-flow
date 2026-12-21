@@ -91,6 +91,8 @@ class EnhancerDataset:
         ``x1`` is the *clean* target the flow path concentrates toward.
         """
         n = len(self)
+        if batch_size <= 0 or (drop_last and batch_size > n):
+            raise ValueError(f"Cannot form a batch of size {batch_size} from {n} rows")
         order = np.arange(n)
         if shuffle:
             np.random.default_rng(seed).shuffle(order)

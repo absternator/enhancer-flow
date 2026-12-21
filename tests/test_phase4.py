@@ -11,11 +11,12 @@ import optax
 from flax import nnx
 
 from enhancer_flow.accel.flow_map import (
-    consistency_distill_step, ema_update, flow_map_generate, lmm_distill_step,
+    bootstrap_distill_step, consistency_distill_step, ema_update, endpoint_consistency_step,
+    flow_map_generate, lmm_distill_step,
 )
 from enhancer_flow.models import DenoiserDiT
 from enhancer_flow.models.flow_map import (
-    FlowMapDiT, apply_map, flow_map_velocity, project_to_simplex,
+    FlowMapDiT, apply_map, endpoint_distribution, flow_map_velocity, path_fraction, project_to_simplex,
 )
 
 L, B, K = 16, 4, 4
@@ -53,30 +54,24 @@ def test_map_stays_on_simplex():
 
 
 def test_jvp_tangent_matches_finite_difference():
-    """The centerpiece: d/dt v_theta via jax.jvp == finite-difference estimate."""
+    """Check the projected jump derivative against finite differences."""
     m = _fm(7)
-    # warm up the zero-init head so dv/dt is nonzero and the test is meaningful
-    opt = nnx.Optimizer(m, optax.adam(0.1), wrt=nnx.Param)
-
-    def warm(mm):
-        v = flow_map_velocity(mm, jnp.ones((B, L, K)) / K, jnp.full((B,), 0.3),
-                              jnp.full((B,), 0.7), jnp.zeros((B, 2)))
-        return (v ** 2).mean()
-
-    for _ in range(5):
-        loss, g = nnx.value_and_grad(warm)(m)
-        opt.update(m, g)
-
-    xs = jnp.ones((B, L, K)) / K
+    # Minimizing v**2 at the zero-initialized head has zero gradient.
+    # Enable both a time-dependent block and the head to test a nonzero JVP.
+    m.head.kernel[...] = 0.02 * jax.random.normal(jax.random.key(7), m.head.kernel.shape)
+    ada = m.blocks[0].ada
+    ada.kernel[...] = 0.02 * jax.random.normal(jax.random.key(8), ada.kernel.shape)
+    xs = jax.random.dirichlet(jax.random.key(9), jnp.ones((B, L, K)))
     s, t, cond = jnp.full((B,), 0.3), jnp.full((B,), 0.6), jnp.zeros((B, 2))
 
-    def vfun(t_):
-        return flow_map_velocity(m, xs, s, t_, cond)
+    def jump(t_):
+        return apply_map(m, xs, s, t_, cond)
 
-    _, dvdt_jvp = jax.jvp(vfun, (t,), (jnp.ones_like(t),))
-    eps = 1e-4
-    dvdt_fd = (vfun(t + eps) - vfun(t - eps)) / (2 * eps)
-    assert jnp.abs(dvdt_jvp - dvdt_fd).max() < 1e-3
+    _, tangent = jax.jvp(jump, (t,), (jnp.ones_like(t),))
+    eps = 2e-4
+    finite_diff = (jump(t + eps) - jump(t - eps)) / (2 * eps)
+    assert jnp.abs(tangent).max() > 0.01
+    assert jnp.abs(tangent - finite_diff).max() < 1e-3
 
 
 def test_lmm_distill_step_runs():
@@ -100,8 +95,7 @@ def test_consistency_distill_step_runs():
 
 
 def test_endpoint_consistency_step_runs():
-    """The Roos-2026-aligned endpoint/CE variant trains and stays finite."""
-    from enhancer_flow.accel.flow_map import endpoint_consistency_step
+    """The anchored endpoint/CE variant trains and stays finite."""
     student, target, teacher = _fm(0), _fm(0), _teacher(1)
     opt = nnx.Optimizer(student, optax.adam(1e-3), wrt=nnx.Param)
     x1 = jax.random.randint(jax.random.key(2), (B, L), 0, K)
@@ -123,14 +117,6 @@ def test_flow_map_generate_step_counts():
 # ---------------------------------------------------------------------------
 # Phase 4 full implementation: endpoint parametrization, bootstrapping, guidance.
 # ---------------------------------------------------------------------------
-from enhancer_flow.models.flow_map import (
-    endpoint_distribution, endpoint_from_map, path_fraction,
-)
-from enhancer_flow.accel.flow_map import (
-    bootstrap_distill_step, endpoint_consistency_step,
-)
-
-
 def _fm_endpoint(seed=0):
     return FlowMapDiT(seq_len=L, d_model=32, n_blocks=2, n_heads=4,
                       parametrization="endpoint", rngs=nnx.Rngs(seed))
@@ -245,3 +231,13 @@ def test_guided_teacher_velocity_shapes():
     v_guided = teacher_velocity(teacher, x, t, cond, cfg_weight=2.0)
     assert v_plain.shape == v_guided.shape == (B, L, K)
     assert jnp.abs(v_guided.sum(-1)).max() < 1e-4  # tangent
+
+
+def test_mse_endpoint_cannot_minimize_by_staying_uniform():
+    student, target = _fm_endpoint(0), _fm_endpoint(0)
+    opt = nnx.Optimizer(student, optax.adam(1e-3), wrt=nnx.Param)
+    x1 = jnp.zeros((B, L), dtype=jnp.int32)
+    loss = consistency_distill_step(student, target, opt, _teacher(), x1,
+                                    jnp.zeros((B, 2)), jax.random.key(3))
+    assert float(loss) > 0
+    assert float(jnp.linalg.norm(student.head.kernel[...])) > 0

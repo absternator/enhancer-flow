@@ -91,3 +91,11 @@ def test_plot_uses_stored_pareto(tmp_path):
     pts = [{"method": "m", "nfe": 1, "fbd": 2.0}, {"method": "m", "nfe": 5, "fbd": 1.0}]
     assert _front_xy({"points": pts, "pareto_minus_fbd": [[3, -9.0]]}, pts) == [(3.0, 9.0)]
     assert _front_xy({"points": pts}, pts) == [(1, 2.0), (5, 1.0)]
+
+
+def test_unseen_indices_filters_duplicates_and_seen_pairs():
+    from enhancer_flow.eval.frontier import unseen_indices
+
+    train = [[1., 2.]]
+    test = [[1., 2.], [2., 1.], [2., 1.], [3., 4.]]
+    assert unseen_indices(train, test, 2, 10).tolist() == [1, 3]

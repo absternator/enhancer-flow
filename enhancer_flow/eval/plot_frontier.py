@@ -20,7 +20,9 @@ Expected JSON schema (produced by ``eval.frontier``):
          "on_target_mae": .., "on_target_mae_std": .., "guided": false, ...},
         ...
       ],
-      "pareto_minus_fbd": [[nfe, -fbd], ...]   # optional, recomputed if absent
+      "pareto_minus_fbd": [[nfe, -fbd], ...],  # optional, recomputed if absent
+      "mae_floors": {"random_real": .., "best_n_real": .., "n": ..}   # optional reference
+                                               # lines on the MAE panel (real-data MAE)
     }
 ``*_std`` (error bars) and ``guided`` (hollow markers) are optional, so single-seed
 JSON from older runs still plots. ``nfe`` is compute cost: a classifier-free-guided
@@ -51,6 +53,10 @@ except ImportError as e:  # pragma: no cover
 # Stable, colorblind-friendly styling per method. Labels are human-readable.
 _METHOD_STYLE = {
     "dirichlet_ode":   {"label": "Dirichlet ODE",        "color": "#1f77b4", "marker": "o"},
+    "dirichlet_ode_analytic": {"label": "ODE, analytic", "color": "#417b5a", "marker": "p"},
+    "dirichlet_ode_plain": {"label": "ODE, plain (w=1)", "color": "#264653", "marker": "v"},
+    "dirichlet_ode_log_grid": {"label": "ODE, log grid", "color": "#c94b2a", "marker": "D"},
+    "reflow_1step": {"label": "Reflow, 1 step", "color": "#596dae", "marker": "p"},
     "distilled_1step": {"label": "Distilled (1-step)",   "color": "#d62728", "marker": "s"},
     "flow_map":        {"label": "Flow map",             "color": "#2ca02c", "marker": "D"},
     "ar":              {"label": "Autoregressive",       "color": "#9467bd", "marker": "^"},
@@ -151,6 +157,28 @@ def _draw_series(ax, groups, styles, key: str) -> None:
                     markeredgecolor=st["color"], markeredgewidth=1.1, zorder=4)
 
 
+_FLOOR_LABELS = {
+    "random_real": ("Unpaired real", ":"),
+    "paired_real": ("Paired real", "-."),
+    "best_n_real": ("Oracle retrieval, closest {n}", "--"),
+}
+
+
+def _draw_mae_floors(ax, floors: dict) -> None:
+    """Horizontal reference lines for the MAE panel (``data["mae_floors"]``). Labelled
+    in place, at the right edge, instead of adding to the shared legend."""
+    for key, (label, ls) in _FLOOR_LABELS.items():
+        if key not in floors:
+            continue
+        y = float(floors[key])
+        ax.axhline(y, color="#333333", linestyle=ls, linewidth=1.1, alpha=0.8, zorder=1)
+        left = "paired_real" in floors
+        ax.annotate(f"{label.format(n=floors.get('n', ''))}  {y:.2f}", xy=(0.015 if left else 0.985, y),
+                    xycoords=("axes fraction", "data"), xytext=(0, 3),
+                    textcoords="offset points", ha="left" if left else "right", va="bottom",
+                    fontsize=8, color="#333333", bbox=dict(facecolor="white", alpha=0.85, edgecolor="none", pad=1))
+
+
 def _format_nfe_axis(ax, points: list[dict]) -> None:
     ax.set_xscale("log")
     nfes = sorted({p["nfe"] for p in points})
@@ -158,6 +186,8 @@ def _format_nfe_axis(ax, points: list[dict]) -> None:
         ax.set_xticks(nfes)
         ax.xaxis.set_major_formatter(ScalarFormatter())
         ax.xaxis.set_minor_formatter(NullFormatter())
+        if any(b / a < 1.3 for a, b in zip(nfes, nfes[1:])):
+            ax.tick_params(axis="x", labelsize=8, labelrotation=45)
     ax.grid(True, which="both", alpha=0.25)
 
 
@@ -181,9 +211,22 @@ def plot_frontier(data: dict, out_path: str | Path, *, title: str | None = None,
     for method in groups:
         base = _base(method) or method
         styles[method] = _style(method, seen.get(base, 0))
+        if method == "dirichlet_ode":
+            w = groups[method][0].get("cfg_weight")
+            if w is not None:
+                styles[method]["label"] = f"ODE, w={w:g}"
+        fields = data.get("meta", {}).get("teacher_fields", {})
+        if method in fields:
+            w = groups[method][0].get("cfg_weight") or 1
+            solver = "analytic log grid" if method.endswith("log_grid") else fields[method]
+            styles[method]["label"] = f"ODE, {solver}, w={w:g}"
+        if method.startswith("flow_map_"):
+            label = method.removeprefix("flow_map_").replace("lmm_", "LMM / ")
+            label = label.replace("endpoint_", "CE / ").replace("consistency_", "MSE / ")
+            styles[method]["label"] = label.replace("bootstrap_", "Bootstrap / ")
         seen[base] = seen.get(base, 0) + 1
 
-    fig, (ax_fbd, ax_mae) = plt.subplots(1, 2, figsize=(12, 5.4))
+    fig, (ax_fbd, ax_mae) = plt.subplots(1, 2, figsize=(13, 6.3))
 
     # ---- left: FBD vs NFE ----
     _draw_series(ax_fbd, groups, styles, "fbd")
@@ -192,7 +235,7 @@ def plot_frontier(data: dict, out_path: str | Path, *, title: str | None = None,
         xs = [f[0] for f in front] + [max(p["nfe"] for p in points)]
         ys = [f[1] for f in front] + [front[-1][1]]
         ax_fbd.plot(xs, ys, color="black", linestyle="--", linewidth=1.2, alpha=0.6,
-                    drawstyle="steps-post", zorder=1, label="Pareto front")
+                    drawstyle="steps-post", zorder=1, label="Best FBD at budget")
 
     fbds = [p["fbd"] for p in points if p["fbd"] > 0]
     if log_fbd is None:
@@ -200,17 +243,19 @@ def plot_frontier(data: dict, out_path: str | Path, *, title: str | None = None,
     if log_fbd:
         ax_fbd.set_yscale("log")
     _format_nfe_axis(ax_fbd, points)
-    ax_fbd.set_xlabel("NFE  (network passes per sequence, log scale; guided step = 2)")
-    ax_fbd.set_ylabel("FBD  (Fréchet Biological Distance — lower is better)")
-    ax_fbd.set_title("Quality vs. sampling cost")
+    ax_fbd.set_xlabel("Network passes per sequence (NFE)")
+    ax_fbd.set_ylabel("FBD to full reference  ↓")
+    ax_fbd.set_title("Distributional similarity")
 
     # ---- right: on-target MAE vs NFE ----
     if any("on_target_mae" in r for r in points):
         _draw_series(ax_mae, groups, styles, "on_target_mae")
+        if data.get("mae_floors"):
+            _draw_mae_floors(ax_mae, data["mae_floors"])
         _format_nfe_axis(ax_mae, points)
-        ax_mae.set_xlabel("NFE  (log scale)")
-        ax_mae.set_ylabel("On-target MAE  (conditioning fidelity — lower is better)")
-        ax_mae.set_title("Control accuracy vs. sampling cost")
+        ax_mae.set_xlabel("Network passes per sequence (NFE)")
+        ax_mae.set_ylabel("Oracle MAE  ↓")
+        ax_mae.set_title("Error against requested activities")
     else:
         ax_mae.axis("off")
         ax_mae.text(0.5, 0.5, "no on-target MAE in data\n(unconditional run)",
@@ -221,18 +266,23 @@ def plot_frontier(data: dict, out_path: str | Path, *, title: str | None = None,
     if any(p.get("guided") for p in points):
         handles.append(Line2D([], [], linestyle="none", marker="o", markerfacecolor="white",
                               markeredgecolor="#444444", markeredgewidth=1.6,
-                              label="hollow = classifier-free guidance at sampling time"))
+                              label="Hollow markers show runtime CFG"))
         labels.append(handles[-1].get_label())
     ncol = min(len(handles), 4)
     legend_rows = -(-len(handles) // ncol)
     fig.legend(handles, labels, loc="lower center", ncol=ncol, frameon=False, fontsize=9)
 
     n_seeds = max((p.get("n_seeds", 1) for p in points), default=1)
-    suptitle = title or "Enhancer flow: NFE-vs-quality frontier"
+    meta = data.get("meta", {})
+    mode = meta.get("cond_mode")
+    condition = "Held-out activity pairs" if mode == "real" else (
+        f"Fixed target {meta.get('target')}" if mode == "target" else "Sampling frontier")
+    split = "  •  validation" if meta.get("split") == "val" else ""
+    suptitle = title or f"Enhancer flow  •  {condition}{split}"
     if n_seeds > 1:
-        suptitle += f"\nmean ± std over {n_seeds} seeds"
+        suptitle += f"\nMean ± SD across {n_seeds} sampling seeds"
     fig.suptitle(suptitle, fontsize=13)
-    fig.tight_layout(rect=(0, 0.035 + 0.035 * legend_rows, 1, 0.95 if n_seeds > 1 else 0.96))
+    fig.tight_layout(rect=(0, 0.04 + 0.04 * legend_rows, 1, 0.95 if n_seeds > 1 else 0.96))
     out_path = Path(out_path)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(out_path, dpi=150, bbox_inches="tight")

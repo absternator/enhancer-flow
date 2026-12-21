@@ -16,7 +16,7 @@ def concentration_schedule(t: Float[Array, "B"], t_max: float = DEFAULT_T_MAX) -
 
 def sample_dirichlet_path(
     key: Array,
-    x1: Int[Array, "L"],
+    x1: Int[Array, "B L"],
     t: Float[Array, "B"],
     *,
     t_max: float = DEFAULT_T_MAX,
@@ -77,6 +77,7 @@ def vector_field_from_logits(
     t: Float[Array, "B"],
     *,
     t_max: float = DEFAULT_T_MAX,
+    legacy: bool = False,
 ) -> Float[Array, "B L K"]:
     """Closed-form Dirichlet flow velocity ``v(x_t, t)`` from predicted clean logits.
 
@@ -96,7 +97,7 @@ def vector_field_from_logits(
         velocity ``v(x_t, t)`` of shape ``(B, L, K)``.
     """
     probs = jax.nn.softmax(logits, axis=-1)  # x_hat_1, (B,L,K)
-    c_factor = _dirichlet_c_factor(xt, t, t_max=t_max, num_classes=logits.shape[-1])  # scalar coord velocity (B, L, K)
+    c_factor = _dirichlet_c_factor(xt, t, legacy=legacy, t_max=t_max, num_classes=logits.shape[-1])  # scalar coord velocity (B, L, K)
     scaled_c = c_factor / jnp.clip(1.0 - xt, EPS, None)  # [C_i/(1-x_i)] -  (B, L, K)
     # weighted mixture of the per-vertex conditional flows
     weighted = probs * scaled_c  # (B, L, K)
@@ -115,7 +116,8 @@ def _dirichlet_c_factor(
     t: Float[Array, "B"],
     *,
     num_classes: int = VOCAB_SIZE,
-    t_max: float = 100.0,
+    t_max: float = DEFAULT_T_MAX,
+    legacy: bool = False,
 ) -> Float[Array, "B L K"]:
     """Per-class C-factor for the conditional Dirichlet flow (Stark et al. 2024).
 
@@ -144,11 +146,9 @@ def _dirichlet_c_factor(
 
     where ``I`` is the regularized incomplete beta (the Beta CDF). ``da/dt =
     t_max - 1`` is the chain-rule factor that was missing before and is what makes
-    the field actually reach the vertex by ``t = 1``. JAX cannot autodiff
-    ``betainc`` through its shape parameters, so ``d/da I`` is a central finite
-    difference in ``a`` (the C-factor is smooth); the whole field is validated
-    end-to-end against the conditional-flow property (prior -> correct vertex) in
-    the tests.
+    the field actually reach the vertex by ``t = 1``. For four categories the CDF has a short polynomial
+    expansion. Cancel powers analytically to avoid underflow in both CDF and
+    density. The original finite difference remains for replay and other K.
 
     ``t_max`` sets how sharply the terminal distribution concentrates on the
     vertex; ~100 gives true-class mass ~0.97 at ``t=1``, plenty for argmax decoding.
@@ -159,6 +159,21 @@ def _dirichlet_c_factor(
     a = a[..., None, None]  # (B, 1, 1) for broadcasting over L and K
     b = float(num_classes - 1)  # Beta second shape parameter
     xt_safe = jnp.clip(xt, EPS, 1.0 - EPS)  # avoid log(0) in Beta_pdf
+
+    if num_classes == 4 and not legacy:
+        # y = 1-x, I_x(a,3) = x^a (1 + a y + a(a+1)y²/2).
+        # After differentiating, the first two powers of y cancel. Evaluate
+        # R = (-log(x)-y-y²/2)/y³ by series near x=1 to retain those digits.
+        x = xt_safe
+        y = 1.0 - x
+        log_x = -jnp.log(x)
+        series = 1.0 / 10
+        for k in range(9, 2, -1):
+            series = 1.0 / k + y * series
+        r = jnp.where(y < 0.125, series, (log_x - y - 0.5 * y**2) / y**3)
+        poly = 1.0 + a * y + 0.5 * a * (a + 1.0) * y**2
+        residual = poly * r + 0.5 * a + 0.5 * a * (a + 1.0) * (1.0 + 0.5 * y)
+        return da_dt * x * y * residual / (0.5 * a * (a + 1.0) * (a + 2.0))
 
     # d/da of the regularized incomplete beta I_x(a, b) via central finite
     # difference (betainc is not autodiff-able through its shape parameters).

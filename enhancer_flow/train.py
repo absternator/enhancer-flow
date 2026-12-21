@@ -86,17 +86,17 @@ def evaluate_dataset(
     key: jax.Array,
     max_batches: int | None = None,
 ) -> float:
-    losses: list[float] = []
+    losses, weights = [], []
 
-    for batch_id, batch in enumerate(dataset.iter_batches(batch_size, shuffle=False, drop_last=True)):
+    for batch_id, batch in enumerate(dataset.iter_batches(batch_size, shuffle=False, drop_last=False)):
         if max_batches is not None and batch_id >= max_batches:
             break
 
         x1, cond = batch_to_arrays(batch)
         loss = eval_step(model, x1, cond, jax.random.fold_in(key, batch_id))
         losses.append(float(loss))
-
-    return float(np.mean(losses))
+        weights.append(len(x1))
+    return float(np.average(losses, weights=weights))
 
 
 def build_training_state(cfg: Config, cond_spec: ConditionSpec) -> tuple[nnx.Module, nnx.Optimizer, nnx.State]:
@@ -239,7 +239,9 @@ def main(cfg: Config) -> None:
     print(f"[done] final train loss {result.final_train_loss:.4f} in {result.wall_seconds:.1f}s")
 
     eval_step = make_eval_step(cfg)
-    test_loss = evaluate_dataset(model, eval_step, datasets.test, cfg.batch_size, test_key)
+    ema_model = build_model(cfg, datasets.cond_spec, nnx.Rngs(cfg.seed))
+    nnx.update(ema_model, result.ema_state)
+    test_loss = evaluate_dataset(ema_model, eval_step, datasets.test, cfg.batch_size, test_key)
     print(f"[done] test loss {test_loss:.4f}")
     tracker.summary(
         {
@@ -252,7 +254,7 @@ def main(cfg: Config) -> None:
     if not validate_smoke_run(cfg, result.final_train_loss):
         save_checkpoint(cfg, model, result.ema_state)
         with open(epath.Path(cfg.ckpt_dir).resolve() / "config.yaml", "w") as f:
-            OmegaConf.save(cfg, f)  # save config as well
+            OmegaConf.save(cfg, f, resolve=True)  # save config as well
 
 
     tracker.finish()

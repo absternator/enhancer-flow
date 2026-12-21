@@ -36,7 +36,7 @@ class WandbTracker:
             job_type=job_type,
             tags=(list(cfg.wandb_tags) or None),
             mode=(cfg.wandb_mode or None), # type: ignore
-            config=OmegaConf.to_container(cfg, resolve=True, throw_on_missing=True),  # type: ignore
+            config=OmegaConf.to_container(OmegaConf.structured(cfg), resolve=True, throw_on_missing=True),  # type: ignore
             settings=wandb.Settings(start_method="thread"),# full config is logged + searchable
         )
 

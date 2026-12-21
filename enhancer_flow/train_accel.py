@@ -49,9 +49,15 @@ def inherit_teacher_config(cfg: Config, teacher_dir: epath.Path) -> None:
     """Copy the teacher's architecture fields from the ``config.yaml`` saved by train.py."""
     path = teacher_dir / "config.yaml"
     if not path.exists():
-        print(f"[accel] WARNING: no config.yaml in {teacher_dir}; using architecture from this run's config")
-        return
+        raise FileNotFoundError(path)
     teacher_cfg = OmegaConf.create(path.read_text())
+    if teacher_cfg.get("mode"):
+        raise ValueError("Use a Phase 2 denoiser as teacher")
+    if cfg.fm_cfg_weight and cfg.fm_cfg_weight != 1.0:
+        if teacher_cfg.get("guidance_space", "velocity") != "velocity" or cfg.guidance_space != "velocity":
+            raise ValueError("Guided student training currently uses velocity-space guidance only")
+        if not 0 < teacher_cfg.get("cond_drop_prob", 0) < 1:
+            raise ValueError("Guided teacher needs both conditional and null training examples")
     for field in TEACHER_ARCH_FIELDS:
         setattr(cfg, field, teacher_cfg[field])
 
@@ -65,8 +71,9 @@ def load_teacher(cfg: Config, cond_spec: ConditionSpec, teacher_dir: epath.Path 
     abstract = nnx.state(teacher, nnx.Param)
     with ocp.training.Checkpointer(teacher_dir) as ckptr:
         restored = ckptr.load_checkpointables(abstract_checkpointables={"ema_state": abstract})
+        step = ckptr.latest.step
     nnx.update(teacher, restored["ema_state"])
-    print(f"[accel] loaded teacher EMA (step {ckptr.latest.step}) from {teacher_dir}")  # type: ignore[union-attr]
+    print(f"[accel] loaded teacher EMA (step {step}) from {teacher_dir}")  # type: ignore[union-attr]
     return teacher
 
 
@@ -126,7 +133,7 @@ def run(mode: str, cfg: Config) -> None:
     ema_state = jax.tree.map(jnp.copy, nnx.state(student, nnx.Param))
     step_fn = _make_step(mode, cfg)
     print(f"[accel:{mode}] {count_parameters(student) / 1e6:.2f}M params, L={cfg.seq_len}, "
-          f"teacher NFE={cfg.teacher_nfe}, cfg_weight={cfg.fm_cfg_weight or None}, "
+          f"teacher steps={cfg.teacher_nfe}, cfg_weight={cfg.fm_cfg_weight or None}, "
           f"cond_noise_std={cfg.cond_noise_std}, n_conds={len(train_conds)}")
 
     key, t0, losses = jax.random.key(cfg.seed), time.time(), []
@@ -149,9 +156,10 @@ def run(mode: str, cfg: Config) -> None:
     tracker.summary({"final_loss": final, "wall_seconds": time.time() - t0})
     tracker.finish()
     if not smoke:
+        cfg.extra = {**cfg.extra, "field": "analytic"}
         save_checkpoint(cfg, student, ema_state)
         with open(epath.Path(cfg.ckpt_dir).resolve() / "config.yaml", "w") as f:
-            OmegaConf.save(cfg, f)  # same layout as train.py, so a student can be a teacher
+            OmegaConf.save(cfg, f, resolve=True)  # same layout as train.py, so a student can be a teacher
     else:
         assert np.isfinite(final) and final < float(np.log(4)) + 0.5
         print(f"[smoke] PASS — {mode} runs end-to-end")

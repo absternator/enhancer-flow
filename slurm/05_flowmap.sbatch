@@ -19,11 +19,11 @@ set -euo pipefail
 cd "${SLURM_SUBMIT_DIR:-.}" && source slurm/_common.sh
 
 TEACHER_DIR=${TEACHER_DIR:-$(latest_ckpt phase2_cond_cfg)}
-require TEACHER_DIR "$TEACHER_DIR"
 MODES=(lmm consistency endpoint bootstrap)
 PARAMS=(endpoint velocity)
 MODE=${MODES[$((SLURM_ARRAY_TASK_ID / ${#PARAMS[@]}))]}
 PARAM=${PARAMS[$((SLURM_ARRAY_TASK_ID % ${#PARAMS[@]}))]}
+if [[ "$MODE" == bootstrap ]]; then TEACHER_DIR=""; else require TEACHER_DIR "$TEACHER_DIR"; fi
 echo "task=$SLURM_ARRAY_TASK_ID mode=$MODE param=$PARAM teacher=$TEACHER_DIR"
 
 uv run -m enhancer_flow.train_flowmap +experiment=phase4_flowmap use_wandb=True \

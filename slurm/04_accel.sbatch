@@ -11,7 +11,7 @@
 #SBATCH --job-name=accel
 #SBATCH --output=slurm_logs/%x_%A_%a.out
 #SBATCH --gres=gpu:nvidia_l40s:1
-#SBATCH --time=08:00:00
+#SBATCH --time=16:00:00
 #SBATCH --array=0-1
 
 set -euo pipefail

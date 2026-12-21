@@ -1,19 +1,14 @@
 # enhancer-flow
 
-Conditional enhancer DNA design with **categorical flow maps** in
-JAX / Flax NNX, validated by a DeepSTARR sequence→activity oracle.
+A JAX / Flax NNX benchmark for conditional generation on DeepSTARR.
+It compares distributional similarity, predicted activity and sampling cost across
+Dirichlet flow matching, one-step students, two-time maps and discrete baselines.
 
-> **Headline result.** A learned two-time **flow map** — trained by Lagrangian
-> self-distillation with a JVP tangent condition — generates biologically
-> realistic, activity-controllable enhancer sequences in **1–2 neural-function
-> evaluations (NFE)**, matching the quality of a 100-step ODE at a fraction of
-> the cost. Phases 1–3 establish the foundation and ablations; **Phase 4 is the
-> primary contribution**.
-
-
----
-
-
+**Current evidence.** The December checkpoints reproduce the original one-pass
+speed advantage. The best one-pass FBD does not establish activity control.
+See the [paper audit and run order](PAPER_AUDIT.md) for the matched comparisons,
+numerical sensitivity, limitations and commands. The [onboarding guide](ONBOARDING_DEEPDIVE.md)
+explains the model and research questions.
 
 ## References
 Key papers:
