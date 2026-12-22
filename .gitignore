@@ -226,6 +226,8 @@ runs/
 slurm_logs/
 
 analysis/
-paper/
+paper/*
+# dont git ignore paper/build_results.py
+!paper/build_results.py
 scratch/
 research/
