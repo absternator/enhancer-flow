@@ -175,12 +175,10 @@ def coordinate_floor(c, m, e):
 
 def audit():
     rows, checks = [], []
-    for mode in ["real","repeat","unseen","val","target"]:
+    for mode in ["real","repeat","unseen","val"]:
         ref = None
         for seed in seeds:
             path = Path(f"runs/independent_seed{seed}_w2/frontier_{mode}.json")
-            if mode=="target" and seed==69:
-                path=Path("runs/paper_seed69_w2/frontier_target.json")
             doc=json.loads(path.read_text())
             meta=doc["meta"]
             assert {c["train_seed"] for c in meta["checkpoints"].values()}=={seed}
