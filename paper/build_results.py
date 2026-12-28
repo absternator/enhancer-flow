@@ -2,6 +2,8 @@
 
 import argparse
 from pathlib import Path
+
+from plot_export import save_plot
 import json
 import shutil
 
@@ -329,7 +331,7 @@ plt.rcParams.update(
 
 def save(fig, name):
     for ext in ("pdf", "png"):
-        fig.savefig(figs / f"{name}.{ext}", bbox_inches="tight", dpi=200)
+        save_plot(fig, figs / f"{name}.{ext}", bbox_inches="tight", dpi=200)
     plt.close(fig)
 
 

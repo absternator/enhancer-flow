@@ -228,6 +228,6 @@ slurm_logs/
 analysis/
 paper/*
 # dont git ignore paper/build_results.py
-!paper/build_results.py
+!paper/*.py
 scratch/
 research/
